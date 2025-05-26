@@ -1,0 +1,19 @@
+{
+  "toolchainPath": "c:\\ncs\\toolchains\\0b393f9e1b",
+  "sdkPath": "c:\\ncs\\v3.0.1",
+  "board": "nrf54l15dk/nrf54l15/cpuapp",
+  "boardDirs": [
+    "c:\\ncs\\v3.0.1\\zephyr\\boards\\nordic\\nrf54l15dk"
+  ],
+  "boardRevision": "",
+  "boardDir": "c:\\ncs\\v3.0.1\\zephyr\\boards\\nordic\\nrf54l15dk",
+  "shouldBuild": true,
+  "optimizations": "none",
+  "cmakeArgs": [],
+  "confFiles": [],
+  "buildDirectory": "54",
+  "kconfigFragments": [],
+  "snippets": [],
+  "dtcOverlays": [],
+  "extraDtcOverlays": []
+}

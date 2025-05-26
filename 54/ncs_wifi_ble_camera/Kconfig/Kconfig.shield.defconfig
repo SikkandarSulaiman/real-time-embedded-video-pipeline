@@ -1,0 +1,3 @@
+osource "C:/Users/Gary/Desktop/Zephyr/ncs_wifi_ble_camera/boards/shields/*/Kconfig.defconfig"
+osource "C:/Users/Gary/Desktop/Zephyr/peripheral_uart/boards/shields/*/Kconfig.defconfig"
+osource "C:/ncs/v3.0.1/nrf/boards/shields/*/Kconfig.defconfig"

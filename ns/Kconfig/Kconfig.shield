@@ -1,0 +1,7 @@
+osource "c:/users/gary/desktop/zephyr/peripheral_uart/boards/shields/*/Kconfig.shield"
+osource "c:/users/gary/desktop/zephyr/central_uart_pid_rate/boards/shields/*/Kconfig.shield"
+osource "c:/users/gary/desktop/zephyr/rfpid_rate/boards/shields/*/Kconfig.shield"
+osource "c:/users/gary/desktop/zephyr/throughput/boards/shields/*/Kconfig.shield"
+osource "c:/users/gary/desktop/zephyr/ncs_wifi_ble_camera/boards/shields/*/Kconfig.shield"
+osource "c:/users/gary/desktop/zephyr/ncs_wifi_ble_cameraew/boards/shields/*/Kconfig.shield"
+osource "C:/ncs/v2.7.0/nrf/boards/shields/*/Kconfig.shield"
