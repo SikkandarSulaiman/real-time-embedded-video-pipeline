@@ -1,0 +1,6 @@
+osource "/Users/gary/Desktop/NUS_BLE-MESH-SENSOR/boards/shields/*/Kconfig.defconfig"
+osource "/Users/gary/Desktop/BLE-Sensor-Server/boards/shields/*/Kconfig.defconfig"
+osource "/Users/gary/Desktop/sensor_client/boards/shields/*/Kconfig.defconfig"
+osource "/Users/gary/Desktop/sensor_server/boards/shields/*/Kconfig.defconfig"
+osource "/Users/gary/Desktop/WiFi_BLE_Video_Transfer/boards/shields/*/Kconfig.defconfig"
+osource "/opt/nordic/ncs/v2.7.0/nrf/boards/shields/*/Kconfig.defconfig"

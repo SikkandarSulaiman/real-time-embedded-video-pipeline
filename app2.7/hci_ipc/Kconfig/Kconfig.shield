@@ -1,4 +1,0 @@
-osource "c:/users/gary/desktop/zephyr/ncs_wifi_ble_camera/boards/shields/*/Kconfig.shield"
-osource "c:/users/gary/desktop/zephyr/peripheral_uart/boards/shields/*/Kconfig.shield"
-osource "c:/users/gary/desktop/wifiblevideo/nrf70-wifi-ble-image-transfer-demo/ncs_wifi_ble_camera/boards/shields/*/Kconfig.shield"
-osource "C:/ncs/v2.7.0/nrf/boards/shields/*/Kconfig.shield"
