@@ -480,7 +480,7 @@ APPLICATION_CONFIG_DIR:INTERNAL=/opt/nordic/ncs/v2.7.0/zephyr/samples/bluetooth/
 //NCS child image controlled
 BOARD:INTERNAL=nrf7002dk/nrf5340/cpunet
 //NCS child image controlled
-BOARD_ROOT:INTERNAL=/Users/gary/Desktop/NUS_BLE-MESH-SENSOR;/Users/gary/Desktop/BLE-Sensor-Server;/Users/gary/Desktop/sensor_client;/Users/gary/Desktop/sensor_server;/Users/gary/Desktop/WiFi_BLE_Video_Transfer
+BOARD_ROOT:INTERNAL=/Users/gary/Desktop/BLE-Sensor-Server;/Users/gary/Desktop/NUS_BLE-MESH-SENSOR;/Users/gary/Desktop/WiFi_BLE_Video_Transfer
 //DT bindings root directories
 CACHED_DTS_ROOT_BINDINGS:INTERNAL=/opt/nordic/ncs/v2.7.0/nrf/dts/bindings;/opt/nordic/ncs/v2.7.0/zephyr/dts/bindings
 //ADVANCED property for variable: CMAKE_ADDR2LINE

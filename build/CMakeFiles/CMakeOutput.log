@@ -32,30 +32,21 @@ Copyright (C) 2022 Free Software Foundation, Inc.
 This is free software; see the source for copying conditions.  There is NO
 warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
-Performing C SOURCE FILE Test check_fmacro_prefix_map__Users_gary_Desktop_WiFi_BLE_Video_Transfer_CMAKE_SOURCE_DIR_C__nostartfiles__nostdlib__isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include___isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include_fixed___Wl___unresolved_symbols_ignore_in_object_files__Wl___entry_0 succeeded with the following output:
-Change Dir: /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
-
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_81c97 && [1/2] Building C object CMakeFiles/cmTC_81c97.dir/src.c.obj
-[2/2] Linking C executable cmTC_81c97
-
-
-Source file was:
-int main(void) { return 0; }
 Determining if files stdatomic.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_cb389 && [1/2] Building C object CMakeFiles/cmTC_cb389.dir/HAVE_STDATOMIC_H.c.obj
-[2/2] Linking C executable cmTC_cb389
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_cb389.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_381a3 && [1/2] Building C object CMakeFiles/cmTC_381a3.dir/HAVE_STDATOMIC_H.c.obj
+[2/2] Linking C executable cmTC_381a3
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_381a3.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
 
 
 
 Determining if files fcntl.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_a919b && [1/2] Building C object CMakeFiles/cmTC_a919b.dir/HAVE_FCNTL_H.c.obj
-[2/2] Linking C executable cmTC_a919b
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_a919b.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_36be0 && [1/2] Building C object CMakeFiles/cmTC_36be0.dir/HAVE_FCNTL_H.c.obj
+[2/2] Linking C executable cmTC_36be0
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_36be0.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
 
 
 

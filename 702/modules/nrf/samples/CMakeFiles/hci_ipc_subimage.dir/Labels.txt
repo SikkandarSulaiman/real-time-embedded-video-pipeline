@@ -1,0 +1,13 @@
+# Target labels
+ hci_ipc_subimage
+# Source files and their labels
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/CMakeFiles/hci_ipc_subimage
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/CMakeFiles/hci_ipc_subimage.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/CMakeFiles/hci_ipc_subimage-complete.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-build.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-configure.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-download.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-install.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-mkdir.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-patch.rule
+/Users/gary/Desktop/WiFi_BLE_Video_Transfer/702/modules/nrf/samples/hci_ipc_subimage-prefix/src/hci_ipc_subimage-stamp/hci_ipc_subimage-update.rule

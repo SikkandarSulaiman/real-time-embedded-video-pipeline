@@ -30,7 +30,7 @@ BOARD_DIR:PATH=/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk
 BOARD_EXTENSIONS:BOOL=ON
 
 //No help, variable specified on the command line.
-BOARD_ROOT:UNINITIALIZED=/Users/gary/Desktop/NUS_BLE-MESH-SENSOR;/Users/gary/Desktop/BLE-Sensor-Server;/Users/gary/Desktop/sensor_client;/Users/gary/Desktop/sensor_server;/Users/gary/Desktop/WiFi_BLE_Video_Transfer
+BOARD_ROOT:UNINITIALIZED=/Users/gary/Desktop/BLE-Sensor-Server;/Users/gary/Desktop/NUS_BLE-MESH-SENSOR;/Users/gary/Desktop/WiFi_BLE_Video_Transfer
 
 //Path to a program.
 BOSSAC:FILEPATH=BOSSAC-NOTFOUND
@@ -689,6 +689,4 @@ _Python3_EXECUTABLE:INTERNAL=/opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.
 //Python3 Properties
 _Python3_INTERPRETER_PROPERTIES:INTERNAL=Python;3;9;6;64;;cpython-39-darwin;/opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/Frameworks/Python.framework/Versions/3.9/lib/python3.9;/opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/Frameworks/Python.framework/Versions/3.9/lib/python3.9;/opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/Frameworks/Python.framework/Versions/3.9/lib/python3.9/site-packages;/opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/Frameworks/Python.framework/Versions/3.9/lib/python3.9/site-packages
 _Python3_INTERPRETER_SIGNATURE:INTERNAL=396ffb7fd36708041338b90b48c8cc7b
-//Test check_fmacro_prefix_map__Users_gary_Desktop_WiFi_BLE_Video_Transfer_CMAKE_SOURCE_DIR_C__nostartfiles__nostdlib__isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include___isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include_fixed___Wl___unresolved_symbols_ignore_in_object_files__Wl___entry_0
-check_fmacro_prefix_map__Users_gary_Desktop_WiFi_BLE_Video_Transfer_CMAKE_SOURCE_DIR_C__nostartfiles__nostdlib__isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include___isystem___opt_nordic_ncs_toolchains_f8037e9b83_opt_zephyr_sdk_arm_zephyr_eabi_bin____lib_gcc_arm_zephyr_eabi_12_2_0_include_fixed___Wl___unresolved_symbols_ignore_in_object_files__Wl___entry_0:INTERNAL=1
 

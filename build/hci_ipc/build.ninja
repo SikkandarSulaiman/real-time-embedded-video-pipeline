@@ -333,7 +333,7 @@ build CMakeFiles/menuconfig | ${cmake_ninja_workdir}CMakeFiles/menuconfig: CUSTO
 # Custom command for CMakeFiles/boards
 
 build CMakeFiles/boards | ${cmake_ninja_workdir}CMakeFiles/boards: CUSTOM_COMMAND
-  COMMAND = cd /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc && /opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/bin/python3.9 /opt/nordic/ncs/v2.7.0/zephyr/scripts/list_boards.py --board-root=/Users/gary/Desktop/NUS_BLE-MESH-SENSOR --board-root=/Users/gary/Desktop/BLE-Sensor-Server --board-root=/Users/gary/Desktop/sensor_client --board-root=/Users/gary/Desktop/sensor_server --board-root=/Users/gary/Desktop/WiFi_BLE_Video_Transfer --board-root=/opt/nordic/ncs/v2.7.0/nrf --board-root=/opt/nordic/ncs/v2.7.0/zephyr --arch-root=/opt/nordic/ncs/v2.7.0/zephyr --soc-root=/opt/nordic/ncs/v2.7.0/modules/soc-hwmv1 --soc-root=/opt/nordic/ncs/v2.7.0/zephyr
+  COMMAND = cd /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc && /opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/bin/python3.9 /opt/nordic/ncs/v2.7.0/zephyr/scripts/list_boards.py --board-root=/Users/gary/Desktop/BLE-Sensor-Server --board-root=/Users/gary/Desktop/NUS_BLE-MESH-SENSOR --board-root=/Users/gary/Desktop/WiFi_BLE_Video_Transfer --board-root=/opt/nordic/ncs/v2.7.0/nrf --board-root=/opt/nordic/ncs/v2.7.0/zephyr --arch-root=/opt/nordic/ncs/v2.7.0/zephyr --soc-root=/opt/nordic/ncs/v2.7.0/modules/soc-hwmv1 --soc-root=/opt/nordic/ncs/v2.7.0/zephyr
   pool = console
 
 
