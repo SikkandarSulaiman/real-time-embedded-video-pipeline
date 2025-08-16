@@ -39,46 +39,46 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/crc/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/crc/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/libc/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/libc/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/posix/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/posix/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/hash/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/hash/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/heap/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/heap/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/mem_blocks/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/mem_blocks/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/os/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/os/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/utils/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/utils/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/open-amp/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/lib/open-amp/cmake_install.cmake")
 endif()
 

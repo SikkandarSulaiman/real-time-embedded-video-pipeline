@@ -113,6 +113,11 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		LOG_ERR("Cannot update connection parameter (err: %d)", err);
 	}
 
+	err = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+    if (err) {
+        LOG_ERR("PHY(2M) request failed: %d", err);
+    }
+
 	schedule_internal_command(APP_BT_INT_SCHEDULE_CONNECTED_CB);
 }
 
@@ -187,14 +192,30 @@ void its_ready_callback(void)
 	}
 }
 
+// void its_rx_callback(struct its_rx_cb_evt_t *evt)
+// {
+// 	static struct app_bt_command bt_cmd = {.command = APP_BT_INT_ITS_RX_EVT};
+// 	bt_cmd.its_rx_event = *evt;
+// 	if (k_msgq_put(&msgq_its_rx_commands, &bt_cmd, K_NO_WAIT) != 0) {
+// 		LOG_ERR("APP BT RX CMD queue full");
+// 	}
+// }
 void its_rx_callback(struct its_rx_cb_evt_t *evt)
 {
-	static struct app_bt_command bt_cmd = {.command = APP_BT_INT_ITS_RX_EVT};
-	bt_cmd.its_rx_event = *evt;
-	if (k_msgq_put(&msgq_its_rx_commands, &bt_cmd, K_NO_WAIT) != 0) {
-		LOG_ERR("APP BT RX CMD queue full");
-	}
+    /* 打印收到的第一个字节：十进制和十六进制 */
+    LOG_INF("ITS RX byte0 = %u (0x%02X)", (unsigned)evt->data[0], (unsigned)evt->data[0]);
+
+    /* 原有入队逻辑保持 */
+    static struct app_bt_command bt_cmd = {.command = APP_BT_INT_ITS_RX_EVT};
+    bt_cmd.its_rx_event = *evt;
+    if (k_msgq_put(&msgq_its_rx_commands, &bt_cmd, K_NO_WAIT) != 0) {
+        LOG_ERR("APP BT RX CMD queue full");
+    }
 }
+
+
+
+
 
 static struct bt_its_cb its_cb = {
 	.ready_cb = its_ready_callback,
@@ -245,6 +266,13 @@ static void app_bt_thread_func(void)
 				case ITS_RX_CMD_SEND_BLE_PARAMS:
 					LOG_DBG("ITS RX CMD: Send ble params");
 					break;
+
+					case ITS_RX_CMD_DEBUG_ECHO:
+	printk("ITS RX DEBUG: data0=%u (0x%02X)",
+		(unsigned)app_cmd.its_rx_event.data[0],
+		(unsigned)app_cmd.its_rx_event.data[0]);
+	break;
+
 			
 				default:
 					LOG_ERR("CMD:Invalid command!");

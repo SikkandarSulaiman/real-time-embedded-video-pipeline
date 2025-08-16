@@ -42,14 +42,14 @@ if("x${CMAKE_INSTALL_COMPONENT}x" STREQUAL "xUnspecifiedx" OR NOT CMAKE_INSTALL_
 endif()
 
 if("x${CMAKE_INSTALL_COMPONENT}x" STREQUAL "xUnspecifiedx" OR NOT CMAKE_INSTALL_COMPONENT)
-  file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/include" TYPE DIRECTORY FILES "/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/include/generated/openamp")
+  file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/include" TYPE DIRECTORY FILES "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/include/generated/openamp")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for each subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/virtio/cmake_install.cmake")
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/rpmsg/cmake_install.cmake")
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/remoteproc/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/virtio/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/rpmsg/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/open-amp/open-amp/lib/remoteproc/cmake_install.cmake")
 
 endif()
 

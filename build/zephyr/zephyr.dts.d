@@ -31,4 +31,4 @@ empty_file.o: /opt/nordic/ncs/v2.7.0/zephyr/misc/empty_file.c \
  /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf5340_cpuapp_partition_conf.dts \
  /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf5340_shared_sram_planning_conf.dts \
  /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf7002dk_nrf5340_cpuapp-pinctrl.dtsi \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/boards/nrf7002dk_nrf5340_cpuapp.overlay
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/boards/nrf7002dk_nrf5340_cpuapp.overlay

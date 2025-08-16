@@ -336,13 +336,11 @@ class SocketClient(QObject):
 
     def send_command(self, command_str):
         try:
-            print(f"SocketClient send_command:{command_str}")
-            # Convert the command string to bytes
             command_bytes = bytes.fromhex(command_str)
-            # Send the command bytes to the server
-            self.pc_socket.sendto(command_bytes, (self.cam_address, self.cam_port))
+            # 已连接的 UDP socket：用 send()
+            self.pc_socket.send(command_bytes)
         except Exception as e:
-            QMessageBox.critical(None, "Error", "Fail to send command")
+            QMessageBox.critical(None, "Error", f"Fail to send command\n{e}")
 
     def run(self):
         try:

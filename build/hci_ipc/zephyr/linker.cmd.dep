@@ -1,12 +1,12 @@
 linker.cmd: \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/arch/arm/cortex_m/scripts/linker.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/autoconf.h \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/autoconf.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/sections.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/section_tags.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/toolchain.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/toolchain/gcc.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/devicetree.h \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/devicetree_generated.h \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/devicetree_generated.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/irq_multilevel.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/sys/util.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/sys/util_macro.h \
@@ -33,15 +33,15 @@ linker.cmd: \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/devicetree_regions.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/linker-defs.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/toolchain/common.h \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/offsets.h \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/offsets.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/linker-tool.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/linker-tool-gcc.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/kernel/mm.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/kernel/internal/mm.h \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/pm_config.h \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/pm_config.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/linker-devnull.h \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/rel-sections.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rom-start.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rom-start.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../arch/common/rom_start_address.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../arch/common/fill_with_zeros.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../arch/common/rom_start_offset.ld \
@@ -61,20 +61,20 @@ linker.cmd: \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/common-rom/common-rom-debug.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/common-rom/common-rom-misc.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/thread-local-storage.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rodata.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rodata.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../arch/arm/core/swi_tables.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/kobject-rom.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/cplusplus-rom.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-ram-sections.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-ram-sections.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../arch/common/ramfunc.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-ramfunc-section.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rwdata.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-ramfunc-section.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-rwdata.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/common-ram.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/kobject-data.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/cplusplus-ram.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-data-sections.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-noinit.ld \
- /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-sections.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-data-sections.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-noinit.ld \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/zephyr/include/generated/snippets-sections.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/../soc/nordic/common/arm_platform_init.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/intlist.ld \
  /opt/nordic/ncs/v2.7.0/zephyr/include/zephyr/linker/ram-end.ld \

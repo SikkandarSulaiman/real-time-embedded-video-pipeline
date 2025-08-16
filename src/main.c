@@ -23,7 +23,7 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 
 #include "app_bluetooth.h"
 #include "socket_util.h"
-#include "fixed_image.h"
+#include "oldfixed_image.h"
 
 
 /**********External Resources START**************/

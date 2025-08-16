@@ -11,7 +11,7 @@ The output was:
 
 Compilation of the C compiler identification source "CMakeCCompilerId.c" produced "CMakeCCompilerId.o"
 
-The C compiler identification is GNU, found in "/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/3.21.0/CompilerIdC/CMakeCCompilerId.o"
+The C compiler identification is GNU, found in "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/3.21.0/CompilerIdC/CMakeCCompilerId.o"
 
 Compiling the CXX compiler identification source file "CMakeCXXCompilerId.cpp" succeeded.
 Compiler: /opt/nordic/ncs/toolchains/f8037e9b83/opt/zephyr-sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++ 
@@ -24,7 +24,7 @@ The output was:
 
 Compilation of the CXX compiler identification source "CMakeCXXCompilerId.cpp" produced "CMakeCXXCompilerId.o"
 
-The CXX compiler identification is GNU, found in "/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/3.21.0/CompilerIdCXX/CMakeCXXCompilerId.o"
+The CXX compiler identification is GNU, found in "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/3.21.0/CompilerIdCXX/CMakeCXXCompilerId.o"
 
 Checking whether the ASM compiler is GNU using "--version" matched "(GNU assembler)|(GCC)|(Free Software Foundation)":
 arm-zephyr-eabi-gcc (Zephyr SDK 0.16.5-1) 12.2.0
@@ -33,20 +33,20 @@ This is free software; see the source for copying conditions.  There is NO
 warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 Determining if files stdatomic.h exist passed with the following output:
-Change Dir: /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/CMakeTmp
+Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_16ea8 && [1/2] Building C object CMakeFiles/cmTC_16ea8.dir/HAVE_STDATOMIC_H.c.obj
-[2/2] Linking C executable cmTC_16ea8
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_16ea8.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_17c42 && [1/2] Building C object CMakeFiles/cmTC_17c42.dir/HAVE_STDATOMIC_H.c.obj
+[2/2] Linking C executable cmTC_17c42
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_17c42.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
 
 
 
 Determining if files fcntl.h exist passed with the following output:
-Change Dir: /Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/CMakeTmp
+Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_9be23 && [1/2] Building C object CMakeFiles/cmTC_9be23.dir/HAVE_FCNTL_H.c.obj
-[2/2] Linking C executable cmTC_9be23
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_9be23.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_23a6d && [1/2] Building C object CMakeFiles/cmTC_23a6d.dir/HAVE_FCNTL_H.c.obj
+[2/2] Linking C executable cmTC_23a6d
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_23a6d.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
 
 
 

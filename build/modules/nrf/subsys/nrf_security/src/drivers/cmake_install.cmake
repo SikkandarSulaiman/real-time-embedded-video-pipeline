@@ -39,16 +39,16 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/nrf_cc3xx_platform/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/nrf_cc3xx_platform/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/zephyr/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/zephyr/cmake_install.cmake")
 endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/nrf_oberon/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/modules/nrf/subsys/nrf_security/src/drivers/nrf_oberon/cmake_install.cmake")
 endif()
 

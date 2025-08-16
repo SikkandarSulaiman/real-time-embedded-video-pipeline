@@ -39,6 +39,6 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/zephyr/boards/boards/arm/nrf7002dk/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/zephyr/boards/boards/arm/nrf7002dk/cmake_install.cmake")
 endif()
 

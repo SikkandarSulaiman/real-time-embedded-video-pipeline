@@ -1357,7 +1357,7 @@ zephyr_udc0: &usbd {
  };
 };
 # 0 "<command-line>" 2
-# 1 "/Users/gary/Desktop/WiFi_BLE_Video_Transfer/boards/nrf7002dk_nrf5340_cpuapp.overlay" 1
+# 1 "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/boards/nrf7002dk_nrf5340_cpuapp.overlay" 1
 &pinctrl {
     spi1_default: spi1_default {
         group1 {

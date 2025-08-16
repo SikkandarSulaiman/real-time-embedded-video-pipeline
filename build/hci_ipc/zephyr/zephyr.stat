@@ -10,7 +10,7 @@ ELF Header:
   Version:                           0x1
   Entry point address:               0x101da55
   Start of program headers:          52 (bytes into file)
-  Start of section headers:          1824640 (bytes into file)
+  Start of section headers:          1826072 (bytes into file)
   Flags:                             0x5000200, Version5 EABI, soft-float ABI
   Size of this header:               52 (bytes)
   Size of program headers:           32 (bytes)
@@ -44,16 +44,16 @@ Section Headers:
   [20] .debug_aranges    PROGBITS        00000000 027790 0021d0 00      0   0  8
   [21] .debug_info       PROGBITS        00000000 029960 0c2290 00      0   0  1
   [22] .debug_abbrev     PROGBITS        00000000 0ebbf0 0140dc 00      0   0  1
-  [23] .debug_line       PROGBITS        00000000 0ffccc 0341d5 00      0   0  1
-  [24] .debug_frame      PROGBITS        00000000 133ea4 0053b4 00      0   0  4
-  [25] .debug_str        PROGBITS        00000000 139258 01994b 01  MS  0   0  1
-  [26] .debug_loc        PROGBITS        00000000 152ba3 03581a 00      0   0  1
-  [27] .debug_ranges     PROGBITS        00000000 1883c0 0089e0 00      0   0  8
-  [28] .ARM.attributes   ARM_ATTRIBUTES  00000000 190da0 000038 00      0   0  1
+  [23] .debug_line       PROGBITS        00000000 0ffccc 034729 00      0   0  1
+  [24] .debug_frame      PROGBITS        00000000 1343f8 0053b4 00      0   0  4
+  [25] .debug_str        PROGBITS        00000000 1397ac 01998d 01  MS  0   0  1
+  [26] .debug_loc        PROGBITS        00000000 153139 03581a 00      0   0  1
+  [27] .debug_ranges     PROGBITS        00000000 188958 0089e0 00      0   0  8
+  [28] .ARM.attributes   ARM_ATTRIBUTES  00000000 191338 000038 00      0   0  1
   [29] .last_section     PROGBITS        01027648 027748 000004 00   A  0   0  1
-  [30] .symtab           SYMTAB          00000000 190dd8 0177d0 10     31 3978  4
-  [31] .strtab           STRTAB          00000000 1a85a8 01507e 00      0   0  1
-  [32] .shstrtab         STRTAB          00000000 1bd626 000157 00      0   0  1
+  [30] .symtab           SYMTAB          00000000 191370 0177d0 10     31 3978  4
+  [31] .strtab           STRTAB          00000000 1a8b40 01507e 00      0   0  1
+  [32] .shstrtab         STRTAB          00000000 1bdbbe 000157 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),

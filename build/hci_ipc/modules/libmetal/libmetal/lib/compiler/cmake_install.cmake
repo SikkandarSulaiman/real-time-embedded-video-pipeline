@@ -39,9 +39,9 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for each subdirectory.
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/armcc/cmake_install.cmake")
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/gcc/cmake_install.cmake")
-  include("/Users/gary/Desktop/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/iar/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/armcc/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/gcc/cmake_install.cmake")
+  include("/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc/modules/libmetal/libmetal/lib/compiler/iar/cmake_install.cmake")
 
 endif()
 
