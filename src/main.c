@@ -24,6 +24,8 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 #include "app_bluetooth.h"
 #include "socket_util.h"
 #include "oldfixed_image.h"
+// #include "fake_jpeg.h"
+// #include "big_jpeg.h"
 
 
 /**********External Resources START**************/
@@ -167,7 +169,7 @@ void cam_to_pc_command_send(uint8_t type, uint8_t *buffer, uint32_t length)
 // 	return video_set_format(video, VIDEO_EP_OUT, &fmt);
 // }
 
-void cam_send_picture_data_socket(uint8_t *data, int length)
+void cam_send_picture_data_socket(const uint8_t *data, int length)
 {
 	counted_bytes_sent += length;
 	while (length >= 1024) {
@@ -180,7 +182,7 @@ void cam_send_picture_data_socket(uint8_t *data, int length)
 	}
 }
 
-void cam_send_picture_data_ble(uint8_t *data, int length)
+void cam_send_picture_data_ble(const uint8_t *data, int length)
 {
 	counted_bytes_sent += length;
 	app_bt_send_picture_data(data, length);
@@ -223,77 +225,77 @@ static int client_check_stop_request(struct client_state *state)
 	return 0;
 }
 
-// void video_preview(void)
+
+
+// void video_preview(void) //火箭图
 // {
-// 	int err;
-// 	static bool capture_flag = false;
-// 	enum video_frame_fragmented_status f_status;
+//     static bool capture_flag = false;
+//     capture_flag = true;
 
-// 	err = video_dequeue(video, VIDEO_EP_OUT, &vbuf, K_FOREVER);
-// 	if (err)
-// 	{
-// 		LOG_INF("Unable to dequeue video buf");
-// 		return;
-// 	}
-// 	f_status = vbuf->flags;
-	
-// 	LOG_DBG("CF1: f_status %i, bytesframe %i, bytesused %i. cf %i", f_status, vbuf->bytesframe, vbuf->bytesused, capture_flag);
-	
-// 	if (capture_flag)
-// 	{
-// 		capture_flag = false;
+//     /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
+//     if (capture_flag) {
+//         capture_flag = false;
 
-// 		client_check_start_request(&client_state_ble);
-// 		client_check_start_request(&client_state_socket);
+//         /* BLE 推流启动请求 */
+//         client_check_start_request(&client_state_ble);
+//         if (client_state_ble.stream_active) {
+//             /* 发送 BLE 帧头，告知本帧数据大小 */
+//             app_bt_send_picture_header(FIXED_IMAGE_SIZE);
+//         }
 
-// 		if (client_state_ble.stream_active) {
-// 			app_bt_send_picture_header(vbuf->bytesframe);
-// 		} 
-// 		if (client_state_socket.stream_active) {
-// 			socket_head_and_tail[2] = 0x01;
-// 			cam_send(&socket_head_and_tail[0], 3);
-// 			cam_send((uint8_t *)&vbuf->bytesframe, 4);
-// 			LOG_DBG("bytesframe:%d",vbuf->bytesframe);
-// 		}
-// 	}
+//         /* WiFi/Socket 推流启动请求 */
+//         client_check_start_request(&client_state_socket);
+//         if (client_state_socket.stream_active) {
+//             /* 发送 Socket 帧头：先发标志位 0x01，再发长度（4 字节，小端） */
+//             socket_head_and_tail[2] = 0x01;  // 0x01 表示帧头
+//             cam_send(&socket_head_and_tail[0], 3);
+//             uint32_t len = FIXED_IMAGE_SIZE;
+//             cam_send((uint8_t *)&len, 4);
+//             LOG_DBG("socket frame header length: %u", len);
+//         }
+//     }
 
-// 	if (client_state_ble.stream_active) {
-// 		cam_send_picture_data_ble(vbuf->buffer, vbuf->bytesused);
-// 	} 
-// 	if (client_state_socket.stream_active) {
-// 		cam_send_picture_data_socket(vbuf->buffer, vbuf->bytesused);
-// 		LOG_DBG("bytesused:%d",vbuf->bytesused);
-// 	}
+//     /* 如果 BLE 正在流传输，则发送图像数据 */
+//     if (client_state_ble.stream_active) {
+//         cam_send_picture_data_ble((uint8_t *)&fixed_image_data, FIXED_IMAGE_SIZE);
+//     }
+// 	// k_sleep(K_MSEC(10));
+//     /* 如果 Socket 正在流传输，则发送图像数据 */
+//     if (client_state_socket.stream_active) {
+//         cam_send_picture_data_socket((uint8_t *)&fixed_image_data, FIXED_IMAGE_SIZE);
+//         LOG_DBG("socket sent %u bytes", FIXED_IMAGE_SIZE);
+//     }
 
-// 	if (f_status == VIDEO_BUF_EOF)
-// 	{
-// 		capture_flag = true;
+// 	 capture_flag = true;
 
-// 		if (client_state_socket.stream_active) {
-// 			cam_send(&socket_head_and_tail[3], 2);
-// 		}
+//     /* Socket 推流尾标 */
+//     if (client_state_socket.stream_active) {
+//        cam_send(&socket_head_and_tail[3], 2);
+//     }
 
-// 		client_check_stop_request(&client_state_ble);
-// 		client_check_stop_request(&client_state_socket);	
-// 	}
-
-// 	err = video_enqueue(video, VIDEO_EP_OUT, vbuf);
-// 	if (err)
-// 	{
-// 		LOG_ERR("Unable to requeue video buf");
-// 		return;
-// 	}
+//     /* BLE 和 Socket 停止请求检查 */
+//     client_check_stop_request(&client_state_ble);
+//     client_check_stop_request(&client_state_socket);
+// 	 /* 模拟本次“帧”结束，将 capture_flag 置为 true，并检查是否有请求停止流 */
+   
 // }
-void video_preview(void)
+
+
+
+void video_preview(void) //大图
 {
     static bool capture_flag = false;
-    static uint8_t TXbuffer[FIXED_IMAGE_SIZE];
+    //  static uint8_t TXbuffer[FIXED_IMAGE_SIZE];
 
-    /* 将固定JPEG数据拷贝到TXbuffer */
-    memcpy(TXbuffer, fixed_image_data, FIXED_IMAGE_SIZE);
+    // /* 将固定JPEG数据拷贝到TXbuffer */
+    // memcpy(TXbuffer, fixed_image_data, FIXED_IMAGE_SIZE);
+	// k_sleep(K_MSEC(50)); 
     capture_flag = true;
 
-    /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
+	
+
+
+    // /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
     if (capture_flag) {
         capture_flag = false;
 
@@ -318,12 +320,12 @@ void video_preview(void)
 
     /* 如果 BLE 正在流传输，则发送图像数据 */
     if (client_state_ble.stream_active) {
-        cam_send_picture_data_ble((uint8_t *)&TXbuffer, FIXED_IMAGE_SIZE);
+        cam_send_picture_data_ble(fixed_image_data, FIXED_IMAGE_SIZE);
     }
 	// k_sleep(K_MSEC(10));
     /* 如果 Socket 正在流传输，则发送图像数据 */
     if (client_state_socket.stream_active) {
-        cam_send_picture_data_socket((uint8_t *)&TXbuffer, FIXED_IMAGE_SIZE);
+        cam_send_picture_data_socket(fixed_image_data, FIXED_IMAGE_SIZE);
         LOG_DBG("socket sent %u bytes", FIXED_IMAGE_SIZE);
     }
 
@@ -341,6 +343,50 @@ void video_preview(void)
    
 }
 
+
+
+// void video_preview(void)制造假的jpeg
+// {
+//     uint8_t *jpg = NULL;
+//     int jpg_len = 0;
+// int rc = generate_fake_jpeg(&jpg, &jpg_len, 100);
+// if (rc) {
+//     LOG_ERR("generate_fake_jpeg failed: %d", rc);
+//     return;
+// }
+
+// 	printk("jpg_len = %d", jpg_len);
+
+
+//     // === 发送头 ===
+//     client_check_start_request(&client_state_ble);
+//     if (client_state_ble.stream_active) {
+//         app_bt_send_picture_header(jpg_len);
+//     }
+//     client_check_start_request(&client_state_socket);
+//     if (client_state_socket.stream_active) {
+//         socket_head_and_tail[2] = 0x01;
+//         cam_send(&socket_head_and_tail[0], 3);
+//         cam_send((uint8_t *)&jpg_len, 4);
+//     }
+
+//     // === 发送数据 ===
+//     if (client_state_ble.stream_active) {
+//         cam_send_picture_data_ble(jpg, jpg_len);
+//     }
+//     if (client_state_socket.stream_active) {
+//         cam_send_picture_data_socket(jpg, jpg_len);
+//     }
+
+//     // === 尾部 ===
+//     if (client_state_socket.stream_active) {
+//         cam_send(&socket_head_and_tail[3], 2);
+//     }
+//     client_check_stop_request(&client_state_ble);
+//     client_check_stop_request(&client_state_socket);
+
+//     k_free(jpg);
+// }
 
 // void video_preview(void)
 // {

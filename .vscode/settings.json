@@ -1,5 +1,8 @@
 {
     "files.associations": {
-        "oldfixed_image.h": "c"
+        "oldfixed_image.h": "c",
+        "wp3851765_saturn_v_wallpapers.h": "c",
+        "big_jpeg.h": "c",
+        "kernel.h": "c"
     }
 }

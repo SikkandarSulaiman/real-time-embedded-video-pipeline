@@ -52,7 +52,7 @@ socklen_t pc_addr_len=sizeof(pc_addr);
 
 /* Define the semaphore wifi_net_ready */
 struct k_sem wifi_net_ready;
-enum wifi_modes wifi_mode=WIFI_STATION_MODE;
+enum wifi_modes wifi_mode= WIFI_SOFTAP_MODE;
 
 uint8_t socket_recv_buf[BUFFER_MAX_SIZE];
 K_MSGQ_DEFINE(socket_recv_queue, sizeof(socket_recv_buf), 1, 4);
@@ -145,7 +145,7 @@ static void wifi_net_sockets(void)
 		LOG_ERR("Failed to initialize the LED library");
 	}
 	LOG_INF("\r\n\r\nPress Button1 in THREE seconds to change WiFi from Station mode to softAP mode.\r\n");
-	k_sleep(K_SECONDS(3));
+	k_sleep(K_SECONDS(1));
 
     if(wifi_mode == WIFI_SOFTAP_MODE){
 		ret = wifi_softap_mode_ready();
