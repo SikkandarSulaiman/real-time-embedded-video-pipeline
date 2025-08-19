@@ -355,7 +355,7 @@ int app_bt_send_picture_header(uint32_t pic_size)
 	return bt_its_send_img_info(&img_info);
 }
 
-int app_bt_send_picture_data(uint8_t *buf, uint16_t len)
+int app_bt_send_picture_data(const uint8_t *buf, uint16_t len)
 {
 	return bt_its_send_img_data(current_conn, buf, len, le_tx_data_length);
 }

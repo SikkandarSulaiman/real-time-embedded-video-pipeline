@@ -130,7 +130,7 @@ int bt_its_init(struct bt_its_cb *callbacks)
 	return 0;
 }
 
-int bt_its_send_img_data(struct bt_conn *conn, uint8_t *buf, uint16_t length, uint16_t le_max_length)
+int bt_its_send_img_data(struct bt_conn *conn, const uint8_t *buf, uint16_t length, uint16_t le_max_length)
 {
 	int err;
 	uint8_t *current_buf = buf;

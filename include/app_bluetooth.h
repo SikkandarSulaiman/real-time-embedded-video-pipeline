@@ -25,7 +25,7 @@ int app_bt_init(const struct app_bt_cb *callbacks);
 
 int app_bt_send_picture_header(uint32_t pic_size);
 
-int app_bt_send_picture_data(uint8_t *buf, uint16_t len);
+int app_bt_send_picture_data(const uint8_t *buf, uint16_t len);
 
 int app_bt_send_client_status(uint8_t cam_model, uint8_t resolution);
 
