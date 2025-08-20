@@ -23,9 +23,9 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 
 #include "app_bluetooth.h"
 #include "socket_util.h"
-#include "oldfixed_image.h"
+//#include "oldfixed_image.h"
 // #include "fake_jpeg.h"
-// #include "big_jpeg.h"
+ #include "big_jpeg.h"
 
 
 /**********External Resources START**************/
@@ -577,13 +577,13 @@ void app_bt_connected_callback(void)
 {	
 	LOG_INF("Bluetooth connection established");
 	//cam_send command 0x08 to inform WiFi Host BLE client is connected.
-	cam_to_pc_command_send(0x08, NULL,0);
+	// cam_to_pc_command_send(0x08, NULL,0);
 }
 
 void app_bt_ready_callback(void)
 {
 	LOG_INF("Bluetooth client ready");
-	// app_bt_send_client_status(((mega_info.camera_id == ARDUCAM_SENSOR_3MP_1 || mega_info.camera_id == ARDUCAM_SENSOR_3MP_2)) ? 1 : 2, current_resolution);
+	// app_bt_send_client_status(((mega_info.camera_id == ARDUCAM_SENSOR_3MP_1 || mega_info.camera_id == ARDUCAM_SENSOR_3MP_2)) ? 1 : 2, current_resolution);//TCP模式下要不得
 	
 }
 
@@ -595,7 +595,7 @@ void app_bt_disconnected_callback(void)
 	client_state_ble.req_stream_stop = 0;
 	client_state_ble.stream_active = 0;
 	//cam_send command 0x09 to inform WiFi Host BLE client is disconnected.
-	cam_to_pc_command_send(0x09, NULL,0);
+	// cam_to_pc_command_send(0x09, NULL,0); //TCP模式下要不得
 }
 
 void app_bt_take_picture_callback(void)

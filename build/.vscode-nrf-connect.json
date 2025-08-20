@@ -6,11 +6,13 @@
   "boardDirs": [
     "/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk"
   ],
-  "optimizations": "none",
+  "optimizations": "size",
   "cmakeArgs": [],
   "confFiles": [],
   "buildDirectory": "build",
-  "kconfigFragments": [],
+  "kconfigFragments": [
+    "overlay-high-performance.conf"
+  ],
   "snippets": [],
   "dtcOverlays": [],
   "extraDtcOverlays": []
