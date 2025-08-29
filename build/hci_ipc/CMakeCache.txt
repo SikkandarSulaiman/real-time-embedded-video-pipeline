@@ -479,8 +479,6 @@ open_amp_SOURCE_DIR:STATIC=/opt/nordic/ncs/v2.7.0/modules/lib/open-amp/open-amp
 APPLICATION_CONFIG_DIR:INTERNAL=/opt/nordic/ncs/v2.7.0/zephyr/samples/bluetooth/hci_ipc
 //NCS child image controlled
 BOARD:INTERNAL=nrf7002dk/nrf5340/cpunet
-//NCS child image controlled
-BOARD_ROOT:INTERNAL=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer
 //DT bindings root directories
 CACHED_DTS_ROOT_BINDINGS:INTERNAL=/opt/nordic/ncs/v2.7.0/nrf/dts/bindings;/opt/nordic/ncs/v2.7.0/zephyr/dts/bindings
 //ADVANCED property for variable: CMAKE_ADDR2LINE

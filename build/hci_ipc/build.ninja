@@ -333,7 +333,7 @@ build CMakeFiles/menuconfig | ${cmake_ninja_workdir}CMakeFiles/menuconfig: CUSTO
 # Custom command for CMakeFiles/boards
 
 build CMakeFiles/boards | ${cmake_ninja_workdir}CMakeFiles/boards: CUSTOM_COMMAND
-  COMMAND = cd /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc && /opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/bin/python3.9 /opt/nordic/ncs/v2.7.0/zephyr/scripts/list_boards.py --board-root=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer --board-root=/opt/nordic/ncs/v2.7.0/nrf --board-root=/opt/nordic/ncs/v2.7.0/zephyr --arch-root=/opt/nordic/ncs/v2.7.0/zephyr --soc-root=/opt/nordic/ncs/v2.7.0/modules/soc-hwmv1 --soc-root=/opt/nordic/ncs/v2.7.0/zephyr
+  COMMAND = cd /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/hci_ipc && /opt/nordic/ncs/toolchains/f8037e9b83/opt/python@3.9/bin/python3.9 /opt/nordic/ncs/v2.7.0/zephyr/scripts/list_boards.py --board-root=/opt/nordic/ncs/v2.7.0/nrf --board-root=/opt/nordic/ncs/v2.7.0/zephyr --arch-root=/opt/nordic/ncs/v2.7.0/zephyr --soc-root=/opt/nordic/ncs/v2.7.0/modules/soc-hwmv1 --soc-root=/opt/nordic/ncs/v2.7.0/zephyr
   pool = console
 
 

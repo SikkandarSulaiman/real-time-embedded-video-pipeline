@@ -9,6 +9,9 @@ from PIL import Image
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
+import os
+from pathlib import Path
+from datetime import datetime
 
 
 class CommandsToCamera:
@@ -236,8 +239,20 @@ class ArducamMegaCameraDataProcess:
             self.last_frame_time = current_time
 
         try:
+            # 获取桌面路径（兼容 Windows 和 macOS）
+            desktop = Path.home() / "Desktop"
+            receive_dir = desktop / "receive"
+            receive_dir.mkdir(parents=True, exist_ok=True)  # 如果没有文件夹就创建
+
+            # 用时间戳命名，避免覆盖
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            save_path = receive_dir / f"frame_{timestamp}.jpg"
+
+            # 保存到指定路径
             img = Image.open(BytesIO(frame))
-            img.save("img.jpg", "JPEG")
+            img.save(save_path, "JPEG")
+            print(f"保存图像到: {save_path}")
+
         except Exception as e:
             error_message = f"Error occurred while processing image: {str(e)}"
         return f"FrameSize: {bytesframe} Bytes\nFrames-per-second: {fps:.2f}\nThroughput: {bytesframe * 8 * fps / 1024:.2f} kbps\n"
@@ -345,63 +360,66 @@ class SocketClient(QObject):
     def run(self):
         try:
             print("SocketClient run")
-            total_bytes_received = 0
-            while self.running:
-                # Use select to check for incoming data with a timeout to allow for graceful stopping
-                # ready = select.select([self.pc_socket], [], [], 1.0)
-                if self.pc_socket:
-                    data, _ = self.pc_socket.recvfrom(self.buffer_size)  # Max 1024 for UDP
-                    bytes_received = len(data)
-                    # received_hex = ' '.join(f'{byte:02x}' for byte in data)
-                    # print(f"Received({bytes_received}): {received_hex}")
+            buf = bytearray()
 
-                    # Check if the packet starts with FF AA
-                    if data.startswith(b'\xFF\xAA'):
-                        self.command_buffer = b''
-                        # Set flag to indicate receiving a command
-                        self.in_command = True
-                        # Append the packet to the command buffer
-                        self.command_buffer += data
-                    # Check if the packet ends with FF BB and in a command
-                    elif data.endswith(b'\xFF\xBB') and self.in_command:
-                        # Append the packet to the command buffer
-                        self.command_buffer += data
-                        # Emit signal with the complete command
-                        self.command_receiving_signal.emit(self.command_buffer)
-                        # Reset command buffer and flag
-                        self.command_buffer = b''
-                        self.in_command = False
-                        total_bytes_received = 0
-                        bytesframe = 0
-                    # Check if the packet is a command packet and in a command
-                    elif self.in_command:
-                        # Append the packet to the command buffe
-                        self.command_buffer += data
-                        # temp = ' '.join(f'{byte:02x}' for byte in self.command_buffer)
-                        # print(f"command_buffer: {temp}")
-                        if self.command_buffer[2] == 0x01:  # Process picture frame
-                            if bytesframe == 0:
-                                bytesframe = int.from_bytes(data, byteorder='little')
-                            else:
-                                total_bytes_received += bytes_received
-                                if total_bytes_received > bytesframe:
-                                    # print(f"Picture frame data corrupted!")
-                                    total_bytes_received = 0
-                                    bytesframe = 0
-                                    self.command_buffer = b''
-                                else:
-                                    # Print the received content as hexadecimal
-                                    # received_hex = ' '.join(f'{byte:02x}' for byte in data)
-                                    # print(f"Received({bytes_received}): {received_hex}")
-                                    print(
-                                        f"Bytes received/FrameSize: {total_bytes_received}/{bytesframe},{(total_bytes_received / bytesframe) * 100:.2f}%")
+            def find_start(b):
+                # find b'\xFF\xAA' start; return index or -1
+                return b.find(b'\xFF\xAA')
+
+            while self.running:
+                data, _ = self.pc_socket.recvfrom(self.buffer_size)
+                if not data:
+                    continue
+                buf += data
+
+                # process as many complete frames as possible
+                while True:
+                    si = find_start(buf)
+                    if si < 0:
+                        # no start marker yet; keep buffer small
+                        if len(buf) > 8192:
+                            buf.clear()
+                        break
+
+                    # drop bytes before start
+                    if si > 0:
+                        del buf[:si]
+
+                    # need at least header: FF AA <type> <len:4>
+                    if len(buf) < 7:
+                        break
+
+                    cmd_type = buf[2]
+                    # for types with a 4-byte payload len next (0x01 picture, 0x02 info, and likely 0x03/0x05/0x06 too)
+                    has_len = cmd_type in (0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x08, 0x09)
+                    if has_len:
+                        payload_len = int.from_bytes(buf[3:7], 'little')
+                        total_needed = 2 + 1 + 4 + payload_len + 2  # start(2)+type(1)+len(4)+payload+end(2)
+                        if len(buf) < total_needed:
+                            # wait for more
+                            break
+                        # verify end marker
+                        if buf[total_needed - 2:total_needed] != b'\xFF\xBB':
+                            # desync; drop the first byte and try again
+                            del buf[0:1]
+                            continue
+                        # we have a full frame
+                        frame = bytes(buf[:total_needed])
+                        del buf[:total_needed]
+                        self.command_receiving_signal.emit(frame)
                     else:
-                        total_bytes_received = 0
-                        bytesframe = 0
+                        # If any cmd without explicit length (unlikely in this protocol)
+                        # fall back to searching for end marker
+                        end_idx = buf.find(b'\xFF\xBB', 7)
+                        if end_idx < 0:
+                            break
+                        frame = bytes(buf[:end_idx + 2])
+                        del buf[:end_idx + 2]
+                        self.command_receiving_signal.emit(frame)
 
         except Exception as e:
             if self.running:
-                QMessageBox.critical(None, "Error", "Fail to receive packets!")
+                QMessageBox.critical(None, "Error", f"Fail to receive packets!\n{e}")
 
     # def run(self):
     #     try:

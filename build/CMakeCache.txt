@@ -29,9 +29,6 @@ BOARD_DIR:PATH=/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk
 //Support board extensions
 BOARD_EXTENSIONS:BOOL=ON
 
-//No help, variable specified on the command line.
-BOARD_ROOT:UNINITIALIZED=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer
-
 //Path to a program.
 BOSSAC:FILEPATH=BOSSAC-NOTFOUND
 
@@ -325,9 +322,6 @@ DTC:FILEPATH=/opt/nordic/ncs/toolchains/f8037e9b83/bin/dtc
 // dts2.overlay"
 DTC_OVERLAY_FILE:STRING=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/boards/nrf7002dk_nrf5340_cpuapp.overlay
 
-//No help, variable specified on the command line.
-EXTRA_CONF_FILE:UNINITIALIZED=overlay-high-performance.conf
-
 //Git command line client
 GIT_EXECUTABLE:FILEPATH=/opt/nordic/ncs/toolchains/f8037e9b83/bin/git
 
@@ -477,8 +471,8 @@ ZephyrBuildConfiguration_DIR:PATH=/opt/nordic/ncs/v2.7.0/nrf/share/zephyrbuild-p
 //The directory containing a CMake configuration file for Zephyr.
 Zephyr_DIR:PATH=/opt/nordic/ncs/v2.7.0/zephyr/share/zephyr-package/cmake
 
-//Extra config fragments for hci_ipc child image
-hci_ipc_EXTRA_CONF_FILE:STRING=/opt/nordic/ncs/v2.7.0/nrf/subsys/partition_manager/partition_manager_enabled.conf;/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.conf
+//No help, variable specified on the command line.
+hci_ipc_EXTRA_CONF_FILE:UNINITIALIZED=/opt/nordic/ncs/v2.7.0/nrf/subsys/partition_manager/partition_manager_enabled.conf;/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.conf
 
 //Value Computed by CMake
 metal_BINARY_DIR:STATIC=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/modules/libmetal/libmetal

@@ -52,7 +52,7 @@ socklen_t pc_addr_len=sizeof(pc_addr);
 
 /* Define the semaphore wifi_net_ready */
 struct k_sem wifi_net_ready;
-enum wifi_modes wifi_mode= WIFI_SOFTAP_MODE;
+enum wifi_modes wifi_mode= WIFI_STATION_MODE;
 
 uint8_t socket_recv_buf[BUFFER_MAX_SIZE];
 K_MSGQ_DEFINE(socket_recv_queue, sizeof(socket_recv_buf), 1, 4);

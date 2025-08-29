@@ -10,9 +10,7 @@
   "cmakeArgs": [],
   "confFiles": [],
   "buildDirectory": "build",
-  "kconfigFragments": [
-    "overlay-high-performance.conf"
-  ],
+  "kconfigFragments": [],
   "snippets": [],
   "dtcOverlays": [],
   "extraDtcOverlays": []
