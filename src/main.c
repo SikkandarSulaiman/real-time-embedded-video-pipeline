@@ -16,449 +16,243 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 #endif
 
 #include <stdio.h>
+#include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
-//#include <zephyr/drivers/video.h>
+#include <zephyr/sys/atomic.h>   /* 调试计数用 */
+// #include <zephyr/drivers/video.h>
 // #include <zephyr/drivers/video/arducam_mega.h>
 
 #include "app_bluetooth.h"
 #include "socket_util.h"
 #include "oldfixed_image.h"
-// #include "fake_jpeg.h"
-//#include "big_jpeg.h"
-
 
 /**********External Resources START**************/
 extern struct sockaddr_in pc_addr;
 /**********External Resources END**************/
 
-#define RESET_CAMERA 0XFF
-#define SET_PICTURE_RESOLUTION 0X01
-#define SET_VIDEO_RESOLUTION 0X02
-#define SET_BRIGHTNESS 0X03
-#define SET_CONTRAST 0X04
-#define SET_SATURATION 0X05
-#define SET_EV 0X06
-#define SET_WHITEBALANCE 0X07
-#define SET_SPECIAL_EFFECTS 0X08
-#define SET_FOCUS_ENABLE 0X09
-#define SET_EXPOSURE_GAIN_ENABLE 0X0A
-#define SET_WHITE_BALANCE_ENABLE 0X0C
-#define SET_MANUAL_GAIN 0X0D
-#define SET_MANUAL_EXPOSURE 0X0E
-#define GET_CAMERA_INFO 0X0F
-#define TAKE_PICTURE 0X10
-#define SET_SHARPNESS 0X11
-#define DEBUG_WRITE_REGISTER 0X12
-#define STOP_STREAM 0X21
-#define GET_FRM_VER_INFO 0X30
-#define GET_SDK_VER_INFO 0X40
-#define SET_IMAGE_QUALITY 0X50
-#define SET_LOWPOWER_MODE 0X60
-
-/*
-** Arducam mega communication protocols
-** https://www.arducam.com/docs/arducam-mega/arducam-mega-getting-started/packs/HostCommunicationProtocol.html
-*/
+#define RESET_CAMERA               0xFF
+#define SET_PICTURE_RESOLUTION     0x01
+#define SET_VIDEO_RESOLUTION       0x02
+#define SET_BRIGHTNESS             0x03
+#define SET_CONTRAST               0x04
+#define SET_SATURATION             0x05
+#define SET_EV                     0x06
+#define SET_WHITEBALANCE           0x07
+#define SET_SPECIAL_EFFECTS        0x08
+#define SET_FOCUS_ENABLE           0x09
+#define SET_EXPOSURE_GAIN_ENABLE   0x0A
+#define SET_WHITE_BALANCE_ENABLE   0x0C
+#define SET_MANUAL_GAIN            0x0D
+#define SET_MANUAL_EXPOSURE        0x0E
+#define GET_CAMERA_INFO            0x0F
+#define TAKE_PICTURE               0x10
+#define SET_SHARPNESS              0x11
+#define DEBUG_WRITE_REGISTER       0x12
+#define STOP_STREAM                0x21
+#define GET_FRM_VER_INFO           0x30
+#define GET_SDK_VER_INFO           0x40
+#define SET_IMAGE_QUALITY          0x50
+#define SET_LOWPOWER_MODE          0x60
 
 extern const uint8_t fixed_image_data[FIXED_IMAGE_SIZE];
 
-
-// const struct device *video;
-// struct video_buffer *vbuf;
-// static struct arducam_mega_info mega_info;
-
+/* ========== 客户端与命令 ========= */
 enum client_type {
-	client_type_NONE,
-	client_type_BLE,
-	client_type_SOCKET
+    client_type_NONE,
+    client_type_BLE,
+    client_type_SOCKET
 };
-
-enum app_command_type {APPCMD_CAM_COMMAND, APPCMD_TAKE_PICTURE, APPCMD_START_STOP_STREAM, APPCMD_SOCKET_RX};
-
+enum app_command_type {
+    APPCMD_CAM_COMMAND, APPCMD_TAKE_PICTURE, APPCMD_START_STOP_STREAM, APPCMD_SOCKET_RX
+};
 struct app_command_t {
-	enum app_command_type type;
-	enum client_type mode;
-	uint8_t cam_cmd;
-	uint8_t data[6];
+    enum app_command_type type;
+    enum client_type mode;
+    uint8_t cam_cmd;
+    /* 放大，避免 socket 回调中的数据被截断 */
+    uint8_t data[128];
 };
-
 K_MSGQ_DEFINE(msgq_app_commands, sizeof(struct app_command_t), 8, 4);
 
 struct client_state {
-	uint8_t req_stream : 1;
-	uint8_t req_stream_stop : 1;
-	uint8_t stream_active : 1;
+    uint8_t req_stream      : 1;
+    uint8_t req_stream_stop : 1;
+    uint8_t stream_active   : 1;
 };
-struct client_state client_state_ble = {0};
-struct client_state client_state_socket = {0};
+static struct client_state client_state_ble    = {0};
+static struct client_state client_state_socket = {0};
 
+/* ========== 速率统计 & 调试计数 ========= */
 static void on_timer_count_bytes_func(struct k_timer *timer);
 K_TIMER_DEFINE(m_timer_count_bytes, on_timer_count_bytes_func, NULL);
 static int counted_bytes_sent = 0;
+/* 近 1 秒发送/填充的块数（仅 Socket），用于速率打印 */
+static atomic_t dbg_chunks_sent   = ATOMIC_INIT(0);
+static atomic_t dbg_chunks_filled = ATOMIC_INIT(0);
 
-/* actucal command not count start(0x55) and stop(0xAA) codes*/
-uint8_t socket_head_and_tail[] = {0xff, 0xaa, 0x00, 0xff, 0xbb};
+/* ========== Socket 帧头/尾模板 ========= */
+static uint8_t socket_head_and_tail[] = {0xff, 0xaa, 0x00, 0xff, 0xbb};
 
-// const uint32_t pixel_format_table[] = {
-// 	VIDEO_PIX_FMT_JPEG,
-// 	VIDEO_PIX_FMT_RGB565,
-// 	VIDEO_PIX_FMT_YUYV,
-// };
+/* ========== 前置声明（修复隐式声明报错） ========= */
+static void client_request_single_capture(struct client_state *state);
+static void client_request_stream_start_stop(struct client_state *state, bool start);
+static int  client_check_start_request(struct client_state *state);
+static int  client_check_stop_request(struct client_state *state);
 
-// const uint16_t resolution_table[][2] = {
-// 	{160, 120},
-// 	{320, 240},
-// 	{640, 480},
-// 	{800, 600},
-// 	{1280, 720},
-// 	{1280, 960},
-// 	{1600, 1200},
-// 	{1920, 1080},
-// 	{2048, 1536},
-// 	{2592, 1944},
-// 	{96, 96},
-// 	{128, 128},
-// 	{320, 320},
-// };
+/* ========== 仅 Wi-Fi 使用：Ping-Pong 双缓冲 =========
+   - 两块固定缓存严格交替
+   - 生产者：pp2_try_fill 负责把源数据尽可能写入当前写块，写满就翻转并标记 ready
+   - 消费者：pp2_try_send_socket 负责把 ready 的读块发出去，发完清空并翻转
+*/
+#define PP_CHUNK_SZ  4096  /* 每块缓存大小，可根据协议改为 1024/1460/4096 等 */
+typedef struct {
+    uint8_t  buf[2][PP_CHUNK_SZ];
+    uint16_t len[2];     /* 每块已写入的有效长度 */
+    uint8_t  ready[2];   /* 0=空闲, 1=待发送 */
+    uint8_t  rd;         /* 当前读块索引 */
+    uint8_t  wr;         /* 当前写块索引 */
+} ppbuf2_t;
 
-// const uint8_t resolution_num = sizeof(resolution_table) / 4;
+/* 仅为 Socket 保留一套 ping-pong 双缓冲与帧状态 */
+static ppbuf2_t s_pp_sock;
+static size_t   s_img_pos_sock = 0;
 
-// static uint8_t current_resolution;
-// static uint8_t take_picture_fmt = 0x1a;
-
-void cam_to_pc_command_send(uint8_t type, uint8_t *buffer, uint32_t length)
-{
-	socket_head_and_tail[2] = type;
-	cam_send(&socket_head_and_tail, 3);
-	if(length!=0){
-		cam_send((uint8_t *)&length, 4);
-		cam_send(buffer, length);
-	}
-	cam_send(&socket_head_and_tail[3], 2);
+static inline void pp2_init(ppbuf2_t *q) {
+    q->len[0] = q->len[1] = 0;
+    q->ready[0] = q->ready[1] = 0;
+    q->rd = 0;
+    q->wr = 0;
 }
 
-// int set_mega_resolution(uint8_t sfmt, enum client_type source_client)
-// {
-// 	uint8_t resolution = sfmt & 0x0f;
-// 	uint8_t pixelformat = (sfmt & 0x70) >> 4;
-
-// 	// If the source is the Bluetooth client, and one of the max resolutions are selected (3MP or 5MP), ensure the right max resolution is selected based on the connected camera type
-// 	if (source_client == client_type_BLE && (resolution == 8 || resolution == 9)) {
-// 		resolution = ((mega_info.camera_id == ARDUCAM_SENSOR_3MP_1 || mega_info.camera_id == ARDUCAM_SENSOR_3MP_2)) ? 8 : 9;
-// 	}
-
-// 	if (resolution > resolution_num || pixelformat > 3)
-// 	{
-// 		return -1;
-// 	}
-// 	struct video_format fmt = {.width = resolution_table[resolution][0],
-// 							   .height = resolution_table[resolution][1],
-// 							   .pixelformat = pixel_format_table[pixelformat - 1]};
-// 	// If the resolution has changed, and the client that initiated the change was socket, notify the BLE client
-// 	if (resolution != current_resolution) {
-// 		if (source_client == client_type_SOCKET) {
-// 			app_bt_send_client_status(((mega_info.camera_id == ARDUCAM_SENSOR_3MP_1 || mega_info.camera_id == ARDUCAM_SENSOR_3MP_2)) ? 1 : 2, resolution);
-// 		} else if (source_client == client_type_BLE) {
-// 			cam_to_pc_command_send(0x07, &resolution, sizeof(resolution));
-// 		}
-// 	}
-
-// 	current_resolution = resolution;
-
-// 	return video_set_format(video, VIDEO_EP_OUT, &fmt);
-// }
-
-void cam_send_picture_data_socket(const uint8_t *data, int length)
+/* === 调试：随时打印 ping-pong 状态（放在全局变量定义之后，避免未声明引用） === */
+static inline void pp2_dump_state(const char *tag, const ppbuf2_t *q)
 {
-	counted_bytes_sent += length;
-	while (length >= 1024) {
-		cam_send(data, 1024); 
-		data += 1024;
-		length -= 1024;
-	}
-	if (length > 0) {
-		cam_send(data, length); 
-	}
+    LOG_DBG("[%s] rd=%u wr=%u | len[0]=%u rdy[0]=%u | len[1]=%u rdy[1]=%u | s_img_pos=%u/%u",
+            tag, q->rd, q->wr,
+            (unsigned)q->len[0], (unsigned)q->ready[0],
+            (unsigned)q->len[1], (unsigned)q->ready[1],
+            (unsigned)s_img_pos_sock, (unsigned)FIXED_IMAGE_SIZE);
 }
 
-void cam_send_picture_data_ble(const uint8_t *data, int length)
+/* 生产者：尽可能把 src 拷入当前写块；如果两块都待发（写不进），返回 0 */
+/* 生产者：尽可能把 src 拷入当前写块；如果两块都待发（写不进），返回 0（不再 warn） */
+static size_t pp2_try_fill(ppbuf2_t *q, const uint8_t *src, size_t len)
 {
-	counted_bytes_sent += length;
-	app_bt_send_picture_data(data, length);
-}
+    size_t total = 0;
 
-static void client_request_single_capture(struct client_state *state)
-{
-	if (!state->stream_active) {
-		state->req_stream = 1;
-		state->req_stream_stop = 1;
-	}
-}
-
-static void client_request_stream_start_stop(struct client_state *state, bool start)
-{
-	if (start) {
-		state->req_stream = 1;
-	} else {
-		state->req_stream_stop = 1;
-	}
-}
-
-static int client_check_start_request(struct client_state *state)
-{
-	if (state->req_stream && !state->stream_active) {
-		state->req_stream = 0;
-		state->stream_active = 1;
-		return 1;
-	}
-	return 0;
-}
-
-static int client_check_stop_request(struct client_state *state)
-{
-	if (state->req_stream_stop && state->stream_active) {
-		state->req_stream_stop = 0;
-		state->stream_active = 0;
-		return 1;
-	}
-	return 0;
-}
-
-
-
-// void video_preview(void) //火箭图
-// {
-//     static bool capture_flag = false;
-//     capture_flag = true;
-
-//     /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
-//     if (capture_flag) {
-//         capture_flag = false;
-
-//         /* BLE 推流启动请求 */
-//         client_check_start_request(&client_state_ble);
-//         if (client_state_ble.stream_active) {
-//             /* 发送 BLE 帧头，告知本帧数据大小 */
-//             app_bt_send_picture_header(FIXED_IMAGE_SIZE);
-//         }
-
-//         /* WiFi/Socket 推流启动请求 */
-//         client_check_start_request(&client_state_socket);
-//         if (client_state_socket.stream_active) {
-//             /* 发送 Socket 帧头：先发标志位 0x01，再发长度（4 字节，小端） */
-//             socket_head_and_tail[2] = 0x01;  // 0x01 表示帧头
-//             cam_send(&socket_head_and_tail[0], 3);
-//             uint32_t len = FIXED_IMAGE_SIZE;
-//             cam_send((uint8_t *)&len, 4);
-//             LOG_DBG("socket frame header length: %u", len);
-//         }
-//     }
-
-//     /* 如果 BLE 正在流传输，则发送图像数据 */
-//     if (client_state_ble.stream_active) {
-//         cam_send_picture_data_ble((uint8_t *)&fixed_image_data, FIXED_IMAGE_SIZE);
-//     }
-// 	// k_sleep(K_MSEC(10));
-//     /* 如果 Socket 正在流传输，则发送图像数据 */
-//     if (client_state_socket.stream_active) {
-//         cam_send_picture_data_socket((uint8_t *)&fixed_image_data, FIXED_IMAGE_SIZE);
-//         LOG_DBG("socket sent %u bytes", FIXED_IMAGE_SIZE);
-//     }
-
-// 	 capture_flag = true;
-
-//     /* Socket 推流尾标 */
-//     if (client_state_socket.stream_active) {
-//        cam_send(&socket_head_and_tail[3], 2);
-//     }
-
-//     /* BLE 和 Socket 停止请求检查 */
-//     client_check_stop_request(&client_state_ble);
-//     client_check_stop_request(&client_state_socket);
-// 	 /* 模拟本次“帧”结束，将 capture_flag 置为 true，并检查是否有请求停止流 */
-   
-// }
-
-
-
-void video_preview(void) //大图
-{
-    static bool capture_flag = false;
-    //  static uint8_t TXbuffer[FIXED_IMAGE_SIZE];
-
-    // /* 将固定JPEG数据拷贝到TXbuffer */
-    // memcpy(TXbuffer, fixed_image_data, FIXED_IMAGE_SIZE);
-	// k_sleep(K_MSEC(50)); 
-    capture_flag = true;
-
-	
-
-
-    // /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
-    if (capture_flag) {
-        capture_flag = false;
-
-        /* BLE 推流启动请求 */
-        client_check_start_request(&client_state_ble);
-        if (client_state_ble.stream_active) {
-            /* 发送 BLE 帧头，告知本帧数据大小 */
-            app_bt_send_picture_header(FIXED_IMAGE_SIZE);
+    while (len > 0) {
+        /* 两块都 ready：背压，静默返回，让消费者去清 */
+        if (q->ready[0] && q->ready[1]) {
+            return total;  /* 不再打印 WR blocked 警告 */
+        }
+        /* 当前写块如果已标 ready，切到另一块 */
+        if (q->ready[q->wr]) {
+            q->wr ^= 1;
+            continue;
         }
 
-        /* WiFi/Socket 推流启动请求 */
-        client_check_start_request(&client_state_socket);
-        if (client_state_socket.stream_active) {
-            /* 发送 Socket 帧头：先发标志位 0x01，再发长度（4 字节，小端） */
-            socket_head_and_tail[2] = 0x01;  // 0x01 表示帧头
-            cam_send(&socket_head_and_tail[0], 3);
-            uint32_t len = FIXED_IMAGE_SIZE;
-            cam_send((uint8_t *)&len, 4);
-            LOG_DBG("socket frame header length: %u", len);
+        size_t cur  = q->len[q->wr];
+        size_t room = PP_CHUNK_SZ - cur;
+        if (room == 0) {
+            q->ready[q->wr] = 1;   /* 填满 => 标 ready 并换块 */
+            q->wr ^= 1;
+            continue;
+        }
+
+        /* 限制一次只写“当前写块剩余空间”，避免一口气把两块都顶满 */
+        size_t chunk = (len < room) ? len : room;
+        memcpy(&q->buf[q->wr][cur], src, chunk);
+        q->len[q->wr] += chunk;
+
+        src  += chunk;
+        len  -= chunk;
+        total += chunk;
+
+        if (q->len[q->wr] >= PP_CHUNK_SZ) {
+            q->ready[q->wr] = 1;
+            q->wr ^= 1;
         }
     }
-
-    /* 如果 BLE 正在流传输，则发送图像数据 */
-    if (client_state_ble.stream_active) {
-        cam_send_picture_data_ble(fixed_image_data, FIXED_IMAGE_SIZE);
-    }
-	// k_sleep(K_MSEC(10));
-    /* 如果 Socket 正在流传输，则发送图像数据 */
-    if (client_state_socket.stream_active) {
-        cam_send_picture_data_socket(fixed_image_data, FIXED_IMAGE_SIZE);
-        LOG_DBG("socket sent %u bytes", FIXED_IMAGE_SIZE);
-    }
-
-	 capture_flag = true;
-
-    /* Socket 推流尾标 */
-    if (client_state_socket.stream_active) {
-       cam_send(&socket_head_and_tail[3], 2);
-    }
-
-    /* BLE 和 Socket 停止请求检查 */
-    client_check_stop_request(&client_state_ble);
-    client_check_stop_request(&client_state_socket);
-	 /* 模拟本次“帧”结束，将 capture_flag 置为 true，并检查是否有请求停止流 */
-   
+    return total;
 }
 
 
-
-// void video_preview(void)制造假的jpeg
-// {
-//     uint8_t *jpg = NULL;
-//     int jpg_len = 0;
-// int rc = generate_fake_jpeg(&jpg, &jpg_len, 100);
-// if (rc) {
-//     LOG_ERR("generate_fake_jpeg failed: %d", rc);
-//     return;
-// }
-
-// 	printk("jpg_len = %d", jpg_len);
-
-
-//     // === 发送头 ===
-//     client_check_start_request(&client_state_ble);
-//     if (client_state_ble.stream_active) {
-//         app_bt_send_picture_header(jpg_len);
-//     }
-//     client_check_start_request(&client_state_socket);
-//     if (client_state_socket.stream_active) {
-//         socket_head_and_tail[2] = 0x01;
-//         cam_send(&socket_head_and_tail[0], 3);
-//         cam_send((uint8_t *)&jpg_len, 4);
-//     }
-
-//     // === 发送数据 ===
-//     if (client_state_ble.stream_active) {
-//         cam_send_picture_data_ble(jpg, jpg_len);
-//     }
-//     if (client_state_socket.stream_active) {
-//         cam_send_picture_data_socket(jpg, jpg_len);
-//     }
-
-//     // === 尾部 ===
-//     if (client_state_socket.stream_active) {
-//         cam_send(&socket_head_and_tail[3], 2);
-//     }
-//     client_check_stop_request(&client_state_ble);
-//     client_check_stop_request(&client_state_socket);
-
-//     k_free(jpg);
-// }
-
-// void video_preview(void)
-// {
-//     static bool capture_flag = false;
-//     static uint8_t TXbuffer[FIXED_IMAGE_SIZE];
-
-//     /* 将固定JPEG数据拷贝到TXbuffer */
-//     memcpy(TXbuffer, fixed_image_data, FIXED_IMAGE_SIZE);
-// 	capture_flag = true;
-
-//     /* 如果上一次处理完毕，则检查是否有请求启动推流，并发送帧头 */
-//     if (capture_flag) {
-//         capture_flag = false;
-//         client_check_start_request(&client_state_ble);
-
-//         if (client_state_ble.stream_active) {
-//             /* 发送帧头，告知本帧数据大小 */
-//             app_bt_send_picture_header(FIXED_IMAGE_SIZE);
-//         }
-//     }
-
-//     /* 如果BLE正在流传输，则发送图像数据 */
-//     if (client_state_ble.stream_active) {
-//         cam_send_picture_data_ble(TXbuffer, FIXED_IMAGE_SIZE);
-//     }
-
-//     /* 模拟本次“帧”结束，将capture_flag置为true，并检查是否有请求停止流 */
-//     capture_flag = true;
-//     client_check_stop_request(&client_state_ble);
-// }
-
-
-// int report_mega_info(void)
-// {
-// 	static char str_buf[400];
-// 	uint32_t str_len;
-// 	char *mega_type;
-
-// 	switch (mega_info.camera_id)
-// 	{
-// 	case ARDUCAM_SENSOR_3MP_1:
-// 	case ARDUCAM_SENSOR_3MP_2:
-// 		mega_type = "3MP";
-// 		break;
-// 	case ARDUCAM_SENSOR_5MP_1:
-// 		mega_type = "5MP";
-// 		break;
-// 	case ARDUCAM_SENSOR_5MP_2:
-// 		mega_type = "5MP_2";
-// 		break;
-// 	default:
-// 		return -ENODEV;
-// 	}
-
-// 	sprintf(str_buf,
-// 			"ReportCameraInfo\r\nCamera Type:%s\r\n"
-// 			"Camera Support Resolution:%d\r\nCamera Support "
-// 			"special effects:%d\r\nCamera Support Focus:%d\r\n"
-// 			"Camera Exposure Value Max:%ld\r\nCamera Exposure Value "
-// 			"Min:%d\r\nCamera Gain Value Max:%d\r\nCamera Gain Value "
-// 			"Min:%d\r\nCamera Support Sharpness:%d\r\n",
-// 			mega_type, mega_info.support_resolution, mega_info.support_special_effects,
-// 			mega_info.enable_focus, mega_info.exposure_value_max, mega_info.exposure_value_min,
-// 			mega_info.gain_value_max, mega_info.gain_value_min, mega_info.enable_sharpness);
-// 	printk("%s", str_buf);
-// 	str_len = strlen(str_buf);
-// 	cam_to_pc_command_send(0x02, str_buf, str_len);
-// 	return 0;
-// }
-int report_mega_info(void)
+/* 消费者：如果有 ready 块就发送；成功后清空并翻转读指针。返回本次发送字节数。 */
+static size_t pp2_try_send_socket(ppbuf2_t *q)
 {
-    /* 组成一段固定的 ASCII 信息 */
+    if (!q->ready[q->rd]) return 0;
+
+    const uint8_t *p = q->buf[q->rd];
+    int n = q->len[q->rd];
+
+    int left = n;
+    while (left >= 1024) {
+        cam_send(p, 1024);
+        p    += 1024;
+        left -= 1024;
+    }
+    if (left > 0) {
+        cam_send(p, left);
+    }
+
+    // /* 关键：给网络栈一点时间处理已提交的数据 */
+    // k_yield(); /* 或者 k_sleep(K_MSEC(0)); */
+
+    q->ready[q->rd] = 0;
+    q->len[q->rd]   = 0;
+    q->rd ^= 1;
+
+    counted_bytes_sent += n;
+    return (size_t)n;
+}
+
+
+static inline bool pp2_all_empty(const ppbuf2_t *q) {
+    return (q->ready[0] == 0 && q->len[0] == 0) &&
+           (q->ready[1] == 0 && q->len[1] == 0);
+}
+
+static inline void start_new_frame_sock(void) {
+    pp2_init(&s_pp_sock);
+    s_img_pos_sock = 0;
+    pp2_dump_state("FRAME-RESET", &s_pp_sock);
+}
+
+/* ========== 发送函数 ========= */
+static inline void cam_send_picture_data_socket(const uint8_t *data, int length)
+{
+    /* 目前仅在 pp2_try_send_socket 内累加统计，这里保留给 BLE 共用场景 */
+    counted_bytes_sent += length;
+    while (length >= 1024) {
+        cam_send(data, 1024);
+        data += 1024;
+        length -= 1024;
+    }
+    if (length > 0) cam_send(data, length);
+}
+static inline void cam_send_picture_data_ble(const uint8_t *data, int length)
+{
+    counted_bytes_sent += length;
+    app_bt_send_picture_data(data, length);
+}
+
+/* 修正：不要 &socket_head_and_tail 这种“数组指针” */
+static void cam_to_pc_command_send(uint8_t type, uint8_t *buffer, uint32_t length)
+{
+    socket_head_and_tail[2] = type;
+    cam_send(socket_head_and_tail, 3);
+    if (length != 0) {
+        cam_send((uint8_t *)&length, 4); /* 注意端序：此处是小端；PC 需匹配 */
+        cam_send(buffer, length);
+    }
+    cam_send(&socket_head_and_tail[3], 2);
+    LOG_DBG("cam_to_pc_command_send: type=0x%02x len=%u", type, (unsigned)length);
+}
+
+/* ========== 信息上报 ========= */
+static int report_mega_info(void)
+{
     static const char info[] =
         "ReportCameraInfo\r\n"
         "Camera Type:Virtual\r\n"
@@ -470,279 +264,306 @@ int report_mega_info(void)
         "Camera Gain Value Max:0\r\n"
         "Camera Gain Value Min:0\r\n"
         "Camera Support Sharpness:0\r\n";
-
     uint32_t len = strlen(info);
-
-    /* 0x02 对应 Python 里 process_info_command 的分支 */
     cam_to_pc_command_send(0x02, (uint8_t *)info, len);
     return 0;
 }
 
-
-uint8_t recv_process(uint8_t *buff)
+/* ========== 命令接收 ========= */
+static uint8_t recv_process(uint8_t *buff)
 {
-	LOG_INF("recv_process: cmd %x, data %x", buff[0], buff[1]);
-	switch (buff[0])
-	{
-	case SET_PICTURE_RESOLUTION:
-		LOG_INF("camcmd: SET_PICTURE_RESOLUTION");
-		// if (set_mega_resolution(buff[1], client_type_SOCKET) == 0)
-		// {
-		// 	take_picture_fmt = buff[1];
-		// }
-		break;
-	case SET_VIDEO_RESOLUTION:
-		LOG_INF("camcmd: SET_VIDEO_RESOLUTION");
-		if (!client_state_socket.stream_active)
-		{
-			// set_mega_resolution(buff[1] | 0x10, client_type_SOCKET);
-			client_request_stream_start_stop(&client_state_socket, true);
-		}
-		break;
-	// case SET_BRIGHTNESS:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_BRIGHTNESS, &buff[1]);
-	// 	break;
-	// case SET_CONTRAST:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_CONTRAST, &buff[1]);
-	// 	break;
-	// case SET_SATURATION:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_SATURATION, &buff[1]);
-	// 	break;
-	// case SET_EV:
-	// 	video_set_ctrl(video, VIDEO_CID_ARDUCAM_EV, &buff[1]);
-	// 	break;
-	// case SET_WHITEBALANCE:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_WHITE_BAL, &buff[1]);
-	// 	break;
-	// case SET_SPECIAL_EFFECTS:
-	// 	video_set_ctrl(video, VIDEO_CID_ARDUCAM_COLOR_FX, &buff[1]);
-	// 	break;
-	// case SET_EXPOSURE_GAIN_ENABLE:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_EXPOSURE_AUTO, &buff[1]);
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_GAIN_AUTO, &buff[1]);
-	// case SET_WHITE_BALANCE_ENABLE:
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_WHITE_BAL_AUTO, &buff[1]);
-	// 	break;
-	// case SET_SHARPNESS:
-	// 	video_set_ctrl(video, VIDEO_CID_ARDUCAM_SHARPNESS, &buff[1]);
-	// 	break;
-	// case SET_MANUAL_GAIN:
-	// 	uint16_t gain_value = (buff[1] << 8) | buff[2];
-
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_GAIN, &gain_value);
-	// 	break;
-	// case SET_MANUAL_EXPOSURE:
-	// 	uint32_t exposure_value = (buff[1] << 16) | (buff[2] << 8) | buff[3];
-
-	// 	video_set_ctrl(video, VIDEO_CID_CAMERA_EXPOSURE, &exposure_value);
-	// 	break;
-	case GET_CAMERA_INFO:
-		report_mega_info();
-		break;
-	case TAKE_PICTURE:
-		LOG_INF("Take picture");
-		client_request_single_capture(&client_state_socket);
-		break;
-	case STOP_STREAM:
-		if (client_state_socket.stream_active)
-		{
-			LOG_INF("Stop video stream");
-			client_request_stream_start_stop(&client_state_socket, false);
-		}
-		break;
-	// case RESET_CAMERA:
-	// 	video_set_ctrl(video, VIDEO_CID_ARDUCAM_RESET, NULL);
-	// 	break;
-	// case SET_IMAGE_QUALITY:
-	// 	video_set_ctrl(video, VIDEO_CID_JPEG_COMPRESSION_QUALITY, &buff[1]);
-	// 	break;
-	// case SET_LOWPOWER_MODE:
-	// 	video_set_ctrl(video, VIDEO_CID_ARDUCAM_LOWPOWER, &buff[1]);
-	// 	break;
-	default:
-		break;
-	}
-
-	return buff[0];
+    LOG_INF("recv_process: cmd %x, data %x", buff[0], buff[1]);
+    switch (buff[0]) {
+    case SET_PICTURE_RESOLUTION:
+        LOG_INF("camcmd: SET_PICTURE_RESOLUTION");
+        break;
+    case SET_VIDEO_RESOLUTION:
+        LOG_INF("camcmd: SET_VIDEO_RESOLUTION");
+        if (!client_state_socket.stream_active) {
+            client_request_stream_start_stop(&client_state_socket, true);
+        }
+        break;
+    case GET_CAMERA_INFO:
+        report_mega_info();
+        break;
+    case TAKE_PICTURE:
+        LOG_INF("Take picture");
+        client_request_single_capture(&client_state_socket);
+        break;
+    case STOP_STREAM:
+        if (client_state_socket.stream_active) {
+            LOG_INF("Stop video stream");
+            client_request_stream_start_stop(&client_state_socket, false);
+        }
+        break;
+    default:
+        break;
+    }
+    return buff[0];
 }
 
+/* ========== 客户端请求/状态 ========= */
+static void client_request_single_capture(struct client_state *state)
+{
+    if (!state->stream_active) {
+        state->req_stream = 1;
+        state->req_stream_stop = 1; /* 单帧完成即停 */
+    }
+}
+static void client_request_stream_start_stop(struct client_state *state, bool start)
+{
+    if (start) state->req_stream = 1;
+    else       state->req_stream_stop = 1;
+}
+static int client_check_start_request(struct client_state *state)
+{
+    if (state->req_stream && !state->stream_active) {
+        state->req_stream = 0;
+        state->stream_active = 1;
+        return 1;
+    }
+    return 0;
+}
+static int client_check_stop_request(struct client_state *state)
+{
+    if (state->req_stream_stop && state->stream_active) {
+        state->req_stream_stop = 0;
+        state->stream_active = 0;
+        return 1;
+    }
+    return 0;
+}
+
+/* ========== BLE 回调 ========= */
 static void register_app_command(const struct app_command_t *command)
 {
-	if (k_msgq_put(&msgq_app_commands, command, K_NO_WAIT) != 0) {
-		LOG_ERR("Command buffer full!");
-	}
+    if (k_msgq_put(&msgq_app_commands, command, K_NO_WAIT) != 0) {
+        LOG_ERR("Command buffer full!");
+    }
 }
-
-void app_bt_connected_callback(void)
-{	
-	LOG_INF("Bluetooth connection established");
-	//cam_send command 0x08 to inform WiFi Host BLE client is connected.
-	// cam_to_pc_command_send(0x08, NULL,0);
-}
-
-void app_bt_ready_callback(void)
+static void app_bt_connected_callback(void)    { LOG_INF("Bluetooth connection established"); }
+static void app_bt_ready_callback(void)        { LOG_INF("Bluetooth client ready"); }
+static void app_bt_disconnected_callback(void)
 {
-	LOG_INF("Bluetooth client ready");
-	// app_bt_send_client_status(((mega_info.camera_id == ARDUCAM_SENSOR_3MP_1 || mega_info.camera_id == ARDUCAM_SENSOR_3MP_2)) ? 1 : 2, current_resolution);//TCP模式下要不得
-	
+    LOG_INF("Bluetooth disconnected");
+    client_state_ble.req_stream = 0;
+    client_state_ble.req_stream_stop = 0;
+    client_state_ble.stream_active = 0;
 }
-
-void app_bt_disconnected_callback(void)
+static void app_bt_take_picture_callback(void)
 {
-	LOG_INF("Bluetooth disconnected");
-	
-	client_state_ble.req_stream = 0;
-	client_state_ble.req_stream_stop = 0;
-	client_state_ble.stream_active = 0;
-	//cam_send command 0x09 to inform WiFi Host BLE client is disconnected.
-	// cam_to_pc_command_send(0x09, NULL,0); //TCP模式下要不得
+    static struct app_command_t cmd = {.type = APPCMD_TAKE_PICTURE, .mode = client_type_BLE};
+    register_app_command(&cmd);
 }
-
-void app_bt_take_picture_callback(void)
+static void app_bt_enable_stream_callback(bool enable)
 {
-	static struct app_command_t cmd_take_picture = 
-		{.type = APPCMD_TAKE_PICTURE, .mode = client_type_BLE,};
-	register_app_command(&cmd_take_picture);
+    static struct app_command_t cmd = {.type = APPCMD_START_STOP_STREAM, .mode = client_type_BLE};
+    cmd.data[0] = enable ? 1 : 0;
+    register_app_command(&cmd);
 }
-
-void app_bt_enable_stream_callback(bool enable)
+static void app_bt_change_resolution_callback(uint8_t resolution)
 {
-	static struct app_command_t cmd_stream_start_stop = 
-		{.type = APPCMD_START_STOP_STREAM, .mode = client_type_BLE,};
-	cmd_stream_start_stop.data[0] = enable ? 1 : 0;
-	register_app_command(&cmd_stream_start_stop);
+    static struct app_command_t cmd = {.type = APPCMD_CAM_COMMAND, .cam_cmd = SET_PICTURE_RESOLUTION};
+    cmd.data[0] = 0x10 | (resolution & 0xF);
+    register_app_command(&cmd);
 }
-
-void app_bt_change_resolution_callback(uint8_t resolution)
-{
-	static struct app_command_t cmd_take_picture = 
-		{.type = APPCMD_CAM_COMMAND, 
-		 .cam_cmd = SET_PICTURE_RESOLUTION};
-	cmd_take_picture.data[0] = 0x10 | (resolution & 0xF);
-	register_app_command(&cmd_take_picture);
-}
-
 const struct app_bt_cb app_bt_callbacks = {
-	.connected = app_bt_connected_callback,
-	.ready = app_bt_ready_callback,
-	.disconnected = app_bt_disconnected_callback,
-    .take_picture = app_bt_take_picture_callback,
-	.enable_stream = app_bt_enable_stream_callback,
-	.change_resolution = app_bt_change_resolution_callback,
+    .connected        = app_bt_connected_callback,
+    .ready            = app_bt_ready_callback,
+    .disconnected     = app_bt_disconnected_callback,
+    .take_picture     = app_bt_take_picture_callback,
+    .enable_stream    = app_bt_enable_stream_callback,
+    .change_resolution= app_bt_change_resolution_callback,
 };
 
+/* ========== 速率统计 ========= */
 static void on_timer_count_bytes_func(struct k_timer *timer)
 {
-	if (counted_bytes_sent > 0) {
-		LOG_INF("Data transferred: %i kbps", (counted_bytes_sent * 8) / 1024);
-		counted_bytes_sent = 0;
-	}
+    if (counted_bytes_sent > 0) {
+        int kbps   = (counted_bytes_sent * 8) / 1024;
+        int chunks = atomic_set(&dbg_chunks_sent, 0);   /* 读出并清零 */
+        int filled = atomic_set(&dbg_chunks_filled, 0); /* 读出并清零 */
+        LOG_INF("Data transferred: %i kbps | chunks(sent=%d filled=%d) | pos=%u/%u "
+                "| rd=%u wr=%u rdy[0]=%u rdy[1]=%u len[0]=%u len[1]=%u",
+                kbps, chunks, filled,
+                (unsigned)s_img_pos_sock, (unsigned)FIXED_IMAGE_SIZE,
+                (unsigned)s_pp_sock.rd, (unsigned)s_pp_sock.wr,
+                (unsigned)s_pp_sock.ready[0], (unsigned)s_pp_sock.ready[1],
+                (unsigned)s_pp_sock.len[0], (unsigned)s_pp_sock.len[1]);
+        counted_bytes_sent = 0;
+    }
 }
 
+/* ========== Socket RX ========= */
 void socket_rx_callback(uint8_t *data, uint16_t len)
 {
-	static struct app_command_t app_cmd_socket = {.type = APPCMD_SOCKET_RX};
-	LOG_DBG("SOCKET RX callback");
-	memcpy(app_cmd_socket.data, data, len);
-	register_app_command(&app_cmd_socket);
+    static struct app_command_t app_cmd_socket = {.type = APPCMD_SOCKET_RX};
+    LOG_DBG("SOCKET RX callback");
+    uint16_t cpy = len > sizeof(app_cmd_socket.data) ? sizeof(app_cmd_socket.data) : len;
+    memcpy(app_cmd_socket.data, data, cpy);
+    register_app_command(&app_cmd_socket);
 }
 
+void video_preview(void)
+{
+    static bool sock_inited = false;
+    static bool s_sock_frame_open = false;  /* 本帧帧头是否已发 */
+
+    if (!sock_inited) {
+        pp2_init(&s_pp_sock);
+        s_img_pos_sock   = 0;
+        s_sock_frame_open = false;
+        sock_inited = true;
+    }
+
+    /* ===== BLE：直接整帧 ===== */
+    if (client_check_start_request(&client_state_ble)) {
+        app_bt_send_picture_header(FIXED_IMAGE_SIZE);
+        app_bt_send_picture_data(fixed_image_data, (int)FIXED_IMAGE_SIZE);
+        if (client_state_ble.req_stream_stop) {
+            client_check_stop_request(&client_state_ble);
+        }
+    }
+
+    /* ===== Socket：是否需要开新帧 ===== */
+    if (client_check_start_request(&client_state_socket)) {
+        /* 准备开始一帧：先清 ping-pong & 位置，再等下面发帧头 */
+        pp2_init(&s_pp_sock);
+        s_img_pos_sock    = 0;
+        s_sock_frame_open = false;
+    }
+
+/* 若流处于 active 但本帧还没开，则发帧头+长度 */
+if (client_state_socket.stream_active && !s_sock_frame_open) {
+    /* <<< 新增：每次开帧都清状态，保证能从 0 开始写 >>> */
+    pp2_init(&s_pp_sock);
+    s_img_pos_sock = 0;
+
+    socket_head_and_tail[2] = 0x01;
+    cam_send(&socket_head_and_tail[0], 3);
+    uint32_t len_le = FIXED_IMAGE_SIZE;   /* PC 若按网络序，请改 htonl */
+    cam_send((uint8_t *)&len_le, 4);
+    s_sock_frame_open = true;
+    k_yield();
+}
+
+
+    /* ===== 先消费：把 ready 块全部发掉 ===== */
+    if (client_state_socket.stream_active && s_sock_frame_open) {
+        while (pp2_try_send_socket(&s_pp_sock) > 0) {
+            /* 持续发，直到没有 ready 块 */
+        }
+    }
+
+    /* ===== 后生产：只有“本帧已开启”时才去填数据 ===== */
+    if (client_state_socket.stream_active && s_sock_frame_open &&
+        (s_img_pos_sock < FIXED_IMAGE_SIZE)) {
+
+        size_t remain = FIXED_IMAGE_SIZE - s_img_pos_sock;
+        size_t wrote  = pp2_try_fill(&s_pp_sock, &fixed_image_data[s_img_pos_sock], remain);
+        s_img_pos_sock += wrote;
+
+        /* 帧末：最后一个未满块也要 flush 成 ready */
+        if (s_img_pos_sock >= FIXED_IMAGE_SIZE) {
+            uint8_t cur = s_pp_sock.wr;
+            if (s_pp_sock.len[cur] > 0 && !s_pp_sock.ready[cur]) {
+                s_pp_sock.ready[cur] = 1;
+            }
+        }
+        /* 如果 wrote 为 0，说明两块都 ready，等待下一轮消费者清空即可 */
+    }
+
+    /* ===== 帧尾：当本帧数据已写完 且 两块都空，发送帧尾 ===== */
+    if (client_state_socket.stream_active &&
+        s_sock_frame_open &&
+        (s_img_pos_sock >= FIXED_IMAGE_SIZE) &&
+        pp2_all_empty(&s_pp_sock)) {
+
+        cam_send(&socket_head_and_tail[3], 2); /* 0xFF,0xBB 帧尾 */
+        s_sock_frame_open = false;            /* 结束本帧 */
+
+        if (client_state_socket.req_stream_stop) {
+            /* 单帧/STOP：真正停流 */
+            client_check_stop_request(&client_state_socket);
+        } else {
+            /* 连续推流：下一帧由上面的逻辑自动开启（下一轮会发帧头） */
+            /* 此处不立即发帧头，给 PC/网络栈一点喘息，更稳 */
+        }
+    }
+
+    /* 兜底：处理外部停流 */
+    client_check_stop_request(&client_state_ble);
+    client_check_stop_request(&client_state_socket);
+}
+
+
+
+
+/* ========== main ========= */
 int main(void)
 {
-	int ret;
-	// struct video_buffer *buffers[3];
+    int ret;
+
 #if defined(CLOCK_FEATURE_HFCLK_DIVIDE_PRESENT) || NRF_CLOCK_HAS_HFCLK192M
-
-	/* hardcode to 128MHz */
-	nrfx_clock_divider_set(NRF_CLOCK_DOMAIN_HFCLK, NRF_CLOCK_HFCLK_DIV_1);
+    /* hardcode to 128MHz */
+    nrfx_clock_divider_set(NRF_CLOCK_DOMAIN_HFCLK, NRF_CLOCK_HFCLK_DIV_1);
 #endif
-	k_sleep(K_SECONDS(1));
-	printk("Starting %s with CPU frequency: %d MHz\n", CONFIG_BOARD, SystemCoreClock / MHZ(1));
+    k_sleep(K_SECONDS(1));
+    printk("Starting %s with CPU frequency: %d MHz\n", CONFIG_BOARD, SystemCoreClock / MHZ(1));
 
-	// video = DEVICE_DT_GET(DT_NODELABEL(arducam_mega0));
+    ret = app_bt_init(&app_bt_callbacks);
+    if (ret < 0) {
+        LOG_ERR("Error initializing Bluetooth");
+        return -1;
+    }
 
-	// if (!device_is_ready(video))
-	// {
-	// 	LOG_ERR("Video device %s not ready.", video->name);
-	// 	return -1;
-	// }
+    net_util_set_callback(socket_rx_callback);
+    k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
 
-	// video_stream_stop(video);
-	// LOG_INF("Device %s is ready!", video->name);
+    while (1) {
+        struct app_command_t new_command;
+        if (k_msgq_get(&msgq_app_commands, &new_command, K_USEC(50)) == 0) {
+            switch (new_command.type) {
+            case APPCMD_TAKE_PICTURE:
+                LOG_INF("TAKE PICTURE");
+                /* BLE 单帧 */
+                client_request_single_capture(&client_state_ble);
+                break;
+            case APPCMD_CAM_COMMAND:
+                if (new_command.cam_cmd == SET_PICTURE_RESOLUTION) {
+                    LOG_INF("Change resolution to 0x%x", new_command.data[0]);
+                }
+                break;
+            case APPCMD_START_STOP_STREAM: {
+                bool enable = new_command.data[0] > 0;
+                if (enable) {
+                    LOG_INF("Starting BLE stream!");
+                    client_request_stream_start_stop(&client_state_ble, true);
+                } else {
+                    LOG_INF("Stopping BLE stream");
+                    client_request_stream_start_stop(&client_state_ble, false);
+                }
+                break;
+            }
+            case APPCMD_SOCKET_RX: {
+                uint8_t socket_cmd_buf[CAM_COMMAND_MAX_SIZE - 2];
+                ret = process_socket_rx_buffer(new_command.data, socket_cmd_buf);
+                if (ret > 0) {
+                    LOG_INF("Valid command received. Length:%d", ret);
+                    LOG_HEXDUMP_INF(socket_cmd_buf, ret, "Data: ");
+                    recv_process(socket_cmd_buf);
+                } else {
+                    LOG_INF("Invalid SOCKET command received:%d", ret);
+                }
+                break;
+            }
+            default:
+                break;
+            }
+        }
 
-	// video_get_ctrl(video, VIDEO_CID_ARDUCAM_INFO, &mega_info);
-
-	ret = app_bt_init(&app_bt_callbacks);
-	if (ret < 0) {
-		LOG_ERR("Error initializing Bluetooth");
-		return -1;
-	}
-
-	net_util_set_callback(socket_rx_callback);
-
-	// /* Alloc video buffers and enqueue for capture */
-	// for (int i = 0; i < ARRAY_SIZE(buffers); i++)
-	// {
-	// 	buffers[i] = video_buffer_alloc(4096);
-	// 	if (buffers[i] == NULL)
-	// 	{
-	// 		LOG_ERR("Unable to alloc video buffer");
-	// 		return -1;
-	// 	}
-	// 	video_enqueue(video, VIDEO_EP_OUT, buffers[i]);
-	// }
-
-	k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
-	
-	// set_mega_resolution(0x11, client_type_NONE);
-
-	// video_stream_start(video);
-	
-	while (1) {
-		struct app_command_t new_command;
-		if (k_msgq_get(&msgq_app_commands, &new_command, K_USEC(50)) == 0) {
-			switch (new_command.type) {
-				case APPCMD_TAKE_PICTURE:
-					LOG_INF("TAKE PICTURE");
-					client_request_single_capture(&client_state_ble);
-					break;
-				case APPCMD_CAM_COMMAND:
-					switch (new_command.cam_cmd) {
-						case SET_PICTURE_RESOLUTION:
-							LOG_INF("Change resolution to 0x%x", new_command.data[0]);
-							// set_mega_resolution(new_command.data[0], client_type_BLE);
-							break;
-					}
-					break;
-				case APPCMD_START_STOP_STREAM:
-					bool enable = new_command.data[0] > 0; 
-					
-					if (enable) {
-						LOG_INF("Starting stream!");
-						client_request_stream_start_stop(&client_state_ble, true);
-					} else {
-						LOG_INF("Stopping stream");
-						client_request_stream_start_stop(&client_state_ble, false);
-					}
-					break;
-				case APPCMD_SOCKET_RX:
-					uint8_t socket_cmd_buf[CAM_COMMAND_MAX_SIZE - 2];
-					ret = process_socket_rx_buffer(new_command.data, socket_cmd_buf);
-					if (ret > 0)
-					{
-						LOG_INF("Valid command received. Length:%d", ret);
-						LOG_HEXDUMP_INF(socket_cmd_buf, ret, "Data: ");
-						 recv_process(socket_cmd_buf);
-					}
-					else
-					{
-						LOG_INF("Invalid SOCKET command received:%d", ret);
-					}
-					break;
-			}
-		}
-
-		video_preview();
-	}
-	return 0;
+        video_preview();
+        // k_sleep(K_USEC(100)); // 需要时可打开降低占用
+    }
+    return 0;
 }
