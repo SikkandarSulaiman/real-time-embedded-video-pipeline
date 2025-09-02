@@ -7,6 +7,13 @@
 			"name": "Launch 7002debug",
 			"config": "c:/Users/Gary/Desktop/BLEvideo/nrf70-wifi-ble-image-transfer-demo/ncs_wifi_ble_camera/7002debug",
 			"runToEntryPoint": "main"
+		},
+		{
+			"type": "nrf-connect",
+			"request": "launch",
+			"name": "Launch WiFi_BLE_Video_Transfer/build",
+			"config": "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build",
+			"runToEntryPoint": "main"
 		}
 	]
 }

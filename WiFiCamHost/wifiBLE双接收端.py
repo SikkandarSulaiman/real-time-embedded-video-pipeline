@@ -119,48 +119,59 @@ class SocketClient(QObject):
     def send_command(self, command_str):
         try:
             command_bytes = bytes.fromhex(command_str)
-            self.pc_socket.sendto(command_bytes, (self.cam_address, self.cam_port))
+            self.pc_socket.send(command_bytes)
         except Exception:
             QMessageBox.critical(None, "Error", "Fail to send command (UDP)")
 
     def run(self):
         try:
             print("SocketClient run")
-            total_bytes_received = 0
             bytesframe = 0
+
             while self.running:
                 data, _ = self.pc_socket.recvfrom(self.buffer_size)
+
+                # --------- 新帧开始 ---------
                 if data.startswith(b'\xFF\xAA'):
                     self.command_buffer = b''
                     self.in_command = True
                     self.command_buffer += data
-                elif data.endswith(b'\xFF\xBB') and self.in_command:
-                    self.command_buffer += data
-                    self.command_receiving_signal.emit(self.command_buffer)
-                    self.command_buffer = b''
-                    self.in_command = False
-                    total_bytes_received = 0
                     bytesframe = 0
+
+                # --------- 正在接收帧 ---------
                 elif self.in_command:
                     self.command_buffer += data
-                    if self.command_buffer[2] == 0x01:  # picture frame
-                        if bytesframe == 0:
-                            # 这里按你原逻辑：从数据里取长度。若外设帧头不同，按需调整
-                            try:
-                                bytesframe = int.from_bytes(data, byteorder='little')
-                            except Exception:
-                                bytesframe = 0
-                        else:
-                            total_bytes_received += len(data)
-                            if total_bytes_received > bytesframe:
-                                print("Picture frame data corrupted!")
-                                total_bytes_received = 0
-                                bytesframe = 0
-                            else:
-                                print(f"Bytes received/FrameSize: {total_bytes_received}/{bytesframe}, {(total_bytes_received / bytesframe) * 100:.2f}%")
+
+                    # 如果帧长度还没取出，但头部已收齐，就解析 payload_len
+                    if bytesframe == 0 and len(self.command_buffer) >= 7:
+                        try:
+                            bytesframe = int.from_bytes(
+                                self.command_buffer[3:7],
+                                byteorder='little',
+                                signed=False
+                            )
+                            print(f"[UDP] Expect frame size: {bytesframe} bytes")
+                        except Exception:
+                            bytesframe = 0
+
+                    # 如果有尾标记 FF BB 且长度满足，才认为是完整帧
+                    if bytesframe > 0:
+                        need_len = 7 + bytesframe + 2
+                        if len(self.command_buffer) >= need_len and self.command_buffer.endswith(b'\xFF\xBB'):
+                            frame = self.command_buffer[:need_len]
+                            self.command_receiving_signal.emit(frame)
+
+                            # 重置，准备下一帧
+                            self.command_buffer = b''
+                            self.in_command = False
+                            bytesframe = 0
+
+                # --------- 不在收帧状态 ---------
                 else:
-                    total_bytes_received = 0
                     bytesframe = 0
+                    self.command_buffer = b''
+                    self.in_command = False
+
         except Exception:
             if self.running:
                 QMessageBox.critical(None, "Error", "Fail to receive packets (UDP)")
@@ -175,8 +186,14 @@ class SocketClient(QObject):
 # ================= 图像/信息解析（沿用你原来的类） =================
 class ArducamMegaCameraDataProcess:
     is_res_updated = False
+
+
     def __init__(self):
         self.last_frame_time = None
+        # === 新增：统计用 ===
+        self._bytes_accum = 0  # 一秒内累计字节
+        self._frames_accum = 0  # 一秒内累计帧数
+        self._t_start = time.time()  # 窗口起点
 
     def process_command(self, command):
         start_marker = command[0:2]
@@ -212,21 +229,35 @@ class ArducamMegaCameraDataProcess:
             return "Invalid start marker"
 
     def process_capture_command(self, bytesframe, frame):
-        current_time = time.time()
-        if self.last_frame_time is None:
-            fps = 0.0
-        else:
-            dt = float(current_time - self.last_frame_time)
-            fps = (1.0 / dt) if dt > 0 else 0.0
-        self.last_frame_time = current_time
-
+        # 先保存图片（保持你原来的行为）
         try:
             img = Image.open(BytesIO(frame))
             img.save("img.jpg", "JPEG")
-        except Exception as e:
+        except Exception:
             pass
-        kbps = bytesframe * 8 * (fps if fps > 0 else 0) / 1024.0
-        return f"FrameSize: {bytesframe} Bytes\nFrames-per-second: {fps:.2f}\nThroughput: {kbps:.2f} kbps\n"
+
+        # 累加到1秒窗口
+        self._bytes_accum += bytesframe
+        self._frames_accum += 1
+
+        now = time.time()
+        elapsed = now - self._t_start
+
+        # 基础输出：每帧都报 FrameSize
+        msg = f"FrameSize: {bytesframe} Bytes"
+
+        # 满1秒时，再追加一次统计并重置窗口
+        if elapsed >= 1.0:
+            fps = self._frames_accum / elapsed
+            kbps = (self._bytes_accum * 8) / 1024.0 / elapsed
+            msg += f" | Frames-per-second: {fps:.2f} | Throughput: {kbps:.2f} kbps"
+            # 重置窗口到当前时刻与计数
+            self._t_start = now
+            self._bytes_accum = 0
+            self._frames_accum = 0
+
+        # 不要额外换行，避免空行堆积；GUI每次 append 一行
+        return msg
 
     def process_info_command(self, payload_length, payload):
         info_payload = payload.decode('utf-8', errors='ignore')
@@ -277,10 +308,12 @@ class ArducamMegaCameraDataProcess:
 
 # ================= BLE Worker（新） =================
 class BLEWorker(QObject):
-    log = pyqtSignal(str)                    # 文本日志
-    frame = pyqtSignal(bytes, int, float, float)  # (jpeg_bytes, size, fps, kbps)
+    log = pyqtSignal(str)
+    frame = pyqtSignal(bytes, int, float, float)  # 旧信号先保留，fps/kbps 不再使用
+    stats = pyqtSignal(float, float)              # <-- 新增：fps, kbps（按 1 秒窗口）
     connected = pyqtSignal()
     disconnected = pyqtSignal()
+
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -383,9 +416,17 @@ class BLEWorker(QObject):
                 await asyncio.sleep(0.05)
                 now = time.monotonic()
                 if (now - self._t_window) >= self._PRINT_EVERY:
-                    kbps = (self._bytes_in_window * 8) / (now - self._t_window) / 1000.0
-                    fps = self._frames_in_window / (now - self._t_window)
-                    self.log.emit(f"[BLE LIVE] {kbps:7.0f} kbps, {fps:4.1f} fps")
+                    seconds = (now - self._t_window)
+                    kbps = (self._bytes_in_window * 8) / seconds / 1000.0
+                    fps = self._frames_in_window / seconds
+
+                    # 发“每秒统计”信号
+                    self.stats.emit(fps, kbps)
+
+                    # 可选：也写一行简单日志（不会很频繁）
+                    self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
+
+                    # 重置窗口
                     self._bytes_in_window = 0
                     self._frames_in_window = 0
                     self._t_window = now
@@ -435,26 +476,18 @@ class BLEWorker(QObject):
             self._frame_buf = bytearray()
 
     def _complete_frame(self, buf: bytes):
-        # 统计
+        # 仅计数；fps/kbps 的 1 秒统计在 _main() 里做
         self._frames_in_window += 1
-        # FPS 与 kbps 估算
-        now = time.monotonic()
-        if self._last_frame_ts > 0:
-            dt = now - self._last_frame_ts
-            fps = (1.0 / dt) if dt > 0 else 0.0
-        else:
-            fps = 0.0
-        size = len(buf)
-        kbps = (size * 8 * fps) / 1000.0 if fps > 0 else 0.0
 
-        # 通知 GUI：图像原始字节 + 指标
-        self.frame.emit(buf, size, fps, kbps)
+        # 仍然立即把帧发给 GUI 显示（fps/kbps 这里传 0，不在 GUI 使用）
+        size = len(buf)
+        self.frame.emit(buf, size, 0.0, 0.0)
 
         # 复位帧状态
         self._frame_expected = 0
         self._frame_buf = bytearray()
         self._write_pos = 0
-        self._last_frame_ts = now
+        # 注：不要更新 _last_frame_ts，这里不再做 per-frame fps
 
     def _tx_handler(self, _sender, data: bytearray):
         chunk = bytes(data)
@@ -853,7 +886,6 @@ class WifiCamHostGUI(QMainWindow):
         if os.path.exists(img_path):
             pixmap = QPixmap(img_path)
             self.video_frame_label.setPixmap(pixmap)
-        self._append_log(f"[BLE Frame] size={size} bytes, fps={fps:.2f}, rate={kbps:.2f} kbps")
 
     def update_target_server(self, text):
         if ':' in text:

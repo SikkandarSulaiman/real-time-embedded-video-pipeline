@@ -116,7 +116,9 @@ typedef struct {
 
 /* 仅为 Socket 保留一套 ping-pong 双缓冲与帧状态 */
 static ppbuf2_t s_pp_sock;
+static ppbuf2_t s_pp_ble;
 static size_t   s_img_pos_sock = 0;
+static size_t   s_img_pos_ble = 0;
 
 static inline void pp2_init(ppbuf2_t *q) {
     q->len[0] = q->len[1] = 0;
@@ -198,6 +200,26 @@ static size_t pp2_try_send_socket(ppbuf2_t *q)
 
     // /* 关键：给网络栈一点时间处理已提交的数据 */
     // k_yield(); /* 或者 k_sleep(K_MSEC(0)); */
+
+    q->ready[q->rd] = 0;
+    q->len[q->rd]   = 0;
+    q->rd ^= 1;
+
+    counted_bytes_sent += n;
+    return (size_t)n;
+}
+
+/* BLE 消费者：把 ready 的块整块交给 BLE 层发送（底层会自动按 MTU 切片） */
+static size_t pp2_try_send_ble(ppbuf2_t *q)
+{
+    if (!q->ready[q->rd]) {
+        return 0;
+    }
+
+    const uint8_t *p = q->buf[q->rd];
+    int n = q->len[q->rd];
+
+    app_bt_send_picture_data(p, n);   /* 内部已自动切片 */
 
     q->ready[q->rd] = 0;
     q->len[q->rd]   = 0;
@@ -379,19 +401,19 @@ const struct app_bt_cb app_bt_callbacks = {
 /* ========== 速率统计 ========= */
 static void on_timer_count_bytes_func(struct k_timer *timer)
 {
-    if (counted_bytes_sent > 0) {
-        int kbps   = (counted_bytes_sent * 8) / 1024;
-        int chunks = atomic_set(&dbg_chunks_sent, 0);   /* 读出并清零 */
-        int filled = atomic_set(&dbg_chunks_filled, 0); /* 读出并清零 */
-        LOG_INF("Data transferred: %i kbps | chunks(sent=%d filled=%d) | pos=%u/%u "
-                "| rd=%u wr=%u rdy[0]=%u rdy[1]=%u len[0]=%u len[1]=%u",
-                kbps, chunks, filled,
-                (unsigned)s_img_pos_sock, (unsigned)FIXED_IMAGE_SIZE,
-                (unsigned)s_pp_sock.rd, (unsigned)s_pp_sock.wr,
-                (unsigned)s_pp_sock.ready[0], (unsigned)s_pp_sock.ready[1],
-                (unsigned)s_pp_sock.len[0], (unsigned)s_pp_sock.len[1]);
-        counted_bytes_sent = 0;
-    }
+    // if (counted_bytes_sent > 0) {
+    //     int kbps   = (counted_bytes_sent * 8) / 1024;
+    //     int chunks = atomic_set(&dbg_chunks_sent, 0);   /* 读出并清零 */
+    //     int filled = atomic_set(&dbg_chunks_filled, 0); /* 读出并清零 */
+    //     LOG_INF("Data transferred: %i kbps | chunks(sent=%d filled=%d) | pos=%u/%u "
+    //             "| rd=%u wr=%u rdy[0]=%u rdy[1]=%u len[0]=%u len[1]=%u",
+    //             kbps, chunks, filled,
+    //             (unsigned)s_img_pos_sock, (unsigned)FIXED_IMAGE_SIZE,
+    //             (unsigned)s_pp_sock.rd, (unsigned)s_pp_sock.wr,
+    //             (unsigned)s_pp_sock.ready[0], (unsigned)s_pp_sock.ready[1],
+    //             (unsigned)s_pp_sock.len[0], (unsigned)s_pp_sock.len[1]);
+    //     counted_bytes_sent = 0;
+    // }
 }
 
 /* ========== Socket RX ========= */
@@ -406,32 +428,42 @@ void socket_rx_callback(uint8_t *data, uint16_t len)
 
 void video_preview(void)
 {
-    static bool sock_inited = false;
-    static bool s_sock_frame_open = false;  /* 本帧帧头是否已发 */
+    static bool inited = false;
+    static bool s_sock_frame_open = false; 
+    static bool s_ble_frame_open = false; /* 本帧帧头是否已发 */
 
-    if (!sock_inited) {
+    if (!inited) {
         pp2_init(&s_pp_sock);
+        pp2_init(&s_pp_ble);
         s_img_pos_sock   = 0;
+        s_img_pos_ble   = 0;
         s_sock_frame_open = false;
-        sock_inited = true;
+        s_ble_frame_open = false;
+        inited = true;
     }
 
-    /* ===== BLE：直接整帧 ===== */
+
+            /* ===== Socket：是否需要开新帧 ===== */
     if (client_check_start_request(&client_state_ble)) {
-        app_bt_send_picture_header(FIXED_IMAGE_SIZE);
-        app_bt_send_picture_data(fixed_image_data, (int)FIXED_IMAGE_SIZE);
-        if (client_state_ble.req_stream_stop) {
-            client_check_stop_request(&client_state_ble);
-        }
+        /* 准备开始一帧：先清 ping-pong & 位置，再等下面发帧头 */;
+        s_ble_frame_open = false;
     }
 
-    /* ===== Socket：是否需要开新帧 ===== */
+    
     if (client_check_start_request(&client_state_socket)) {
-        /* 准备开始一帧：先清 ping-pong & 位置，再等下面发帧头 */
-        pp2_init(&s_pp_sock);
-        s_img_pos_sock    = 0;
+
         s_sock_frame_open = false;
     }
+
+/* 若流处于 active 但本帧还没开，则发帧头+长度 */
+if (client_state_ble.stream_active && !s_ble_frame_open) {
+    pp2_init(&s_pp_ble);
+    s_img_pos_ble = 0;
+
+   app_bt_send_picture_header(FIXED_IMAGE_SIZE);
+    s_ble_frame_open = true;
+    // k_yield();
+}
 
 /* 若流处于 active 但本帧还没开，则发帧头+长度 */
 if (client_state_socket.stream_active && !s_sock_frame_open) {
@@ -444,18 +476,13 @@ if (client_state_socket.stream_active && !s_sock_frame_open) {
     uint32_t len_le = FIXED_IMAGE_SIZE;   /* PC 若按网络序，请改 htonl */
     cam_send((uint8_t *)&len_le, 4);
     s_sock_frame_open = true;
-    k_yield();
+    // k_yield();
 }
 
 
-    /* ===== 先消费：把 ready 块全部发掉 ===== */
-    if (client_state_socket.stream_active && s_sock_frame_open) {
-        while (pp2_try_send_socket(&s_pp_sock) > 0) {
-            /* 持续发，直到没有 ready 块 */
-        }
-    }
+  
 
-    /* ===== 后生产：只有“本帧已开启”时才去填数据 ===== */
+    /* ===== 先生产：只有“本帧已开启”时才去填数据 ===== */
     if (client_state_socket.stream_active && s_sock_frame_open &&
         (s_img_pos_sock < FIXED_IMAGE_SIZE)) {
 
@@ -473,6 +500,56 @@ if (client_state_socket.stream_active && !s_sock_frame_open) {
         /* 如果 wrote 为 0，说明两块都 ready，等待下一轮消费者清空即可 */
     }
 
+
+        /* ===== 先生产：只有“本帧已开启”时才去填数据 ===== */
+    if (client_state_ble.stream_active && s_ble_frame_open &&
+        (s_img_pos_ble < FIXED_IMAGE_SIZE)) {
+
+        size_t remain = FIXED_IMAGE_SIZE - s_img_pos_ble;
+        size_t wrote  = pp2_try_fill(&s_pp_ble, &fixed_image_data[s_img_pos_ble], remain);
+        s_img_pos_ble += wrote;
+
+        /* 帧末：最后一个未满块也要 flush 成 ready */
+        if (s_img_pos_ble >= FIXED_IMAGE_SIZE) {
+            uint8_t cur = s_pp_ble.wr;
+            if (s_pp_ble.len[cur] > 0 && !s_pp_ble.ready[cur]) {
+                s_pp_ble.ready[cur] = 1;
+            }
+        }
+        /* 如果 wrote 为 0，说明两块都 ready，等待下一轮消费者清空即可 */
+    }
+      /* ===== 后消费：把 ready 块全部发掉 ===== */
+    if (client_state_socket.stream_active && s_sock_frame_open) {
+        pp2_try_send_socket(&s_pp_sock); 
+        
+    }
+
+   /* 发送 ready 块 —— BLE */
+if (client_state_ble.stream_active && s_ble_frame_open) {
+    pp2_try_send_ble(&s_pp_ble);   // 不用 while 循环
+}
+
+    
+    
+    if (client_state_ble.stream_active &&
+    s_ble_frame_open &&
+    (s_img_pos_ble >= FIXED_IMAGE_SIZE) &&
+    pp2_all_empty(&s_pp_ble)) {
+
+
+    s_ble_frame_open = false;
+
+    // if (client_state_ble.req_stream_stop) {
+    //     client_check_stop_request(&client_state_ble);  // 单帧模式
+    // } else {
+    //     pp2_init(&s_pp_ble);                           // 连续推流：复位生产侧
+    //     s_img_pos_ble = 0;
+    //     // 下一轮会在 "!s_ble_frame_open" 分支里重新发帧头
+    // }
+}
+
+
+
     /* ===== 帧尾：当本帧数据已写完 且 两块都空，发送帧尾 ===== */
     if (client_state_socket.stream_active &&
         s_sock_frame_open &&
@@ -482,16 +559,16 @@ if (client_state_socket.stream_active && !s_sock_frame_open) {
         cam_send(&socket_head_and_tail[3], 2); /* 0xFF,0xBB 帧尾 */
         s_sock_frame_open = false;            /* 结束本帧 */
 
-        if (client_state_socket.req_stream_stop) {
-            /* 单帧/STOP：真正停流 */
-            client_check_stop_request(&client_state_socket);
-        } else {
-            /* 连续推流：下一帧由上面的逻辑自动开启（下一轮会发帧头） */
-            /* 此处不立即发帧头，给 PC/网络栈一点喘息，更稳 */
-        }
+        // if (client_state_socket.req_stream_stop) {
+        //     /* 单帧/STOP：真正停流 */
+        //     client_check_stop_request(&client_state_socket);
+        // } else {
+        //     /* 连续推流：下一帧由上面的逻辑自动开启（下一轮会发帧头） */
+        //     /* 此处不立即发帧头，给 PC/网络栈一点喘息，更稳 */
+        // }
     }
 
-    /* 兜底：处理外部停流 */
+    // /* 兜底：处理外部停流 */
     client_check_stop_request(&client_state_ble);
     client_check_stop_request(&client_state_socket);
 }
