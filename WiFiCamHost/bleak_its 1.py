@@ -199,7 +199,7 @@ async def main():
         # 主循环：打印实时统计 & 可选发送调试命令
         deadline = time.monotonic() + (RUN_SECONDS if RUN_SECONDS > 0 else 10**9)
         while (time.monotonic() < deadline) and (not stop):
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(3)
             now = time.monotonic()
             if (now - t_stat) >= PRINT_EVERY:
                 kbps = (bytes_in_window * 8) / (now - t_stat) / 1000.0
@@ -212,7 +212,7 @@ async def main():
 
                 # 可选：每个窗口发一条调试命令（数值 9）
                 try:
-                    await client.write_gatt_char(RX_CHAR_UUID, bytes([ITS_CMD_DEBUG, 9]), response=True)
+                    await client.write_gatt_char(RX_CHAR_UUID, bytes([0x07, 0x00]), response=True)
                 except Exception:
                     pass
 

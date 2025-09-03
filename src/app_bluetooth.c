@@ -6,9 +6,11 @@
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/settings/settings.h>
 #include "its.h"
-
+#include <zephyr/bluetooth/conn.h>
+ #include <zephyr/bluetooth/hci_vs.h>
 #include <zephyr/logging/log.h>
-
+#include <zephyr/sys/byteorder.h>     // sys_cpu_to_le16()
+#include <zephyr/bluetooth/conn.h>    // bt_conn_get_handle()
 #define LOG_MODULE_NAME app_bluetooth
 LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 
@@ -17,7 +19,18 @@ LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 
 static const struct bt_le_conn_param *conn_param = BT_LE_CONN_PARAM(9, 9, 0, 400);
 
+
+struct client_state {
+    uint8_t req_stream      : 1;
+    uint8_t req_stream_stop : 1;
+    uint8_t stream_active   : 1;
+};
+
+
+extern struct client_state client_state_socket;
+
 static struct bt_conn *current_conn;
+ static uint16_t default_conn_handle;
 
 static app_bt_connected_cb app_callback_connected;
 static app_bt_ready_cb app_callback_ready;
@@ -29,6 +42,70 @@ static struct its_ble_params_info_t ble_params_info = {.con_interval = 0, .mtu =
 
 // In order to maximize data throughput, scale the notifications after the TX data length
 static int le_tx_data_length = 20;
+
+ static void set_tx_power(uint8_t handle_type, uint16_t handle, int8_t tx_pwr_lvl)
+ {
+	 struct bt_hci_cp_vs_write_tx_power_level *cp;
+	 struct bt_hci_rp_vs_write_tx_power_level *rp;
+	 struct net_buf *buf, *rsp = NULL;
+	 int err;
+ 
+	 buf = bt_hci_cmd_create(BT_HCI_OP_VS_WRITE_TX_POWER_LEVEL,
+				 sizeof(*cp));
+	 if (!buf) {
+		 printk("Unable to allocate command buffer\n");
+		 return;
+	 }
+ 
+	 cp = net_buf_add(buf, sizeof(*cp));
+	 cp->handle = sys_cpu_to_le16(handle);
+	 cp->handle_type = handle_type;
+	 cp->tx_power_level = tx_pwr_lvl;
+ 
+	 err = bt_hci_cmd_send_sync(BT_HCI_OP_VS_WRITE_TX_POWER_LEVEL,
+					buf, &rsp);
+	 if (err) {
+		 printk("Set Tx power err: %d\n", err);
+		 return;
+	 }
+ 
+	 rp = (void *)rsp->data;
+	 //printk("Actual Tx Power: %d\n", rp->selected_tx_power);
+ 
+	 net_buf_unref(rsp);
+ }
+ 
+ static void get_tx_power(uint8_t handle_type, uint16_t handle, int8_t *tx_pwr_lvl)
+ {
+	 struct bt_hci_cp_vs_read_tx_power_level *cp;
+	 struct bt_hci_rp_vs_read_tx_power_level *rp;
+	 struct net_buf *buf, *rsp = NULL;
+	 int err;
+ 
+	 *tx_pwr_lvl = 0xFF;
+	 buf = bt_hci_cmd_create(BT_HCI_OP_VS_READ_TX_POWER_LEVEL,
+				 sizeof(*cp));
+	 if (!buf) {
+		 printk("Unable to allocate command buffer\n");
+		 return;
+	 }
+ 
+	 cp = net_buf_add(buf, sizeof(*cp));
+	 cp->handle = sys_cpu_to_le16(handle);
+	 cp->handle_type = handle_type;
+ 
+	 err = bt_hci_cmd_send_sync(BT_HCI_OP_VS_READ_TX_POWER_LEVEL,
+					buf, &rsp);
+	 if (err) {
+		 printk("Read Tx power err: %d\n", err);
+		 return;
+	 }
+ 
+	 rp = (void *)rsp->data;
+	 *tx_pwr_lvl = rp->tx_power_level;
+ 
+	 net_buf_unref(rsp);
+ }
 
 enum app_bt_internal_commands {APP_BT_INT_ITS_RX_EVT, APP_BT_INT_SCHEDULE_CONNECTED_CB, APP_BT_INT_SCHEDULE_READY_CB, APP_BT_INT_SCHEDULE_DISCONNECTED_CB, APP_BT_INT_SCHEDULE_BLE_PARAMS_INFO_UPDATE};
 static struct its_rx_cb_evt_t internal_command_evt;
@@ -92,7 +169,8 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	LOG_INF("Connected %s", addr);
 
 	current_conn = bt_conn_ref(conn);
-
+ 	int ret = bt_hci_get_conn_handle(current_conn,
+						  &default_conn_handle);
 	static struct bt_gatt_exchange_params exchange_params;
 	exchange_params.func = mtu_exchange_cb;
 
@@ -202,16 +280,22 @@ void its_ready_callback(void)
 // }
 void its_rx_callback(struct its_rx_cb_evt_t *evt)
 {
-    /* 打印收到的第一个字节：十进制和十六进制 */
-    LOG_INF("ITS RX byte0 = %u (0x%02X)", (unsigned)evt->data[0], (unsigned)evt->data[0]);
+    /* 先把命令字打出来 */
+    printk("ITS RX: cmd=0x%02X, len=%u, data:", (unsigned)evt->command, (unsigned)evt->len);
+    for (size_t i = 0; i < evt->len; i++) {
+        printk(" %02X", evt->data[i]);
+    }
+    printk("\n");
 
-    /* 原有入队逻辑保持 */
+    /* 原有入队逻辑 */
     static struct app_bt_command bt_cmd = {.command = APP_BT_INT_ITS_RX_EVT};
     bt_cmd.its_rx_event = *evt;
     if (k_msgq_put(&msgq_its_rx_commands, &bt_cmd, K_NO_WAIT) != 0) {
         LOG_ERR("APP BT RX CMD queue full");
     }
 }
+
+
 
 
 
@@ -267,10 +351,74 @@ static void app_bt_thread_func(void)
 					LOG_DBG("ITS RX CMD: Send ble params");
 					break;
 
-					case ITS_RX_CMD_DEBUG_ECHO:
-	printk("ITS RX DEBUG: data0=%u (0x%02X)",
-		(unsigned)app_cmd.its_rx_event.data[0],
-		(unsigned)app_cmd.its_rx_event.data[0]);
+				case ITS_RX_CMD_TXP: {
+                /* 期望 payload: int8 dBm（两补码） */
+                if (app_cmd.its_rx_event.len < 1) {
+                    LOG_WRN("ITS_RX_CMD_TXP: missing param");
+                    break;
+                }
+                // if (!current_conn || default_conn_handle == 0xFFFF) {
+                //     LOG_WRN("ITS_RX_CMD_TXP: no active connection handle");
+                //     break;
+                // }
+
+                int8_t req_dbm = (int8_t)app_cmd.its_rx_event.data[0];
+
+
+                /* 你指定的 printk 文案 */
+                printk("Adaptive Tx power selected = %d\n", req_dbm);
+
+                set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                       default_conn_handle, req_dbm);
+              
+
+                int8_t txp_get = 0;
+                get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                   default_conn_handle, &txp_get);
+                
+                printk("Real TXP = %d\n", txp_get);
+            
+                break;
+            }
+
+            case ITS_RX_CMD_WIFIONOFF: {
+                /* 期望 payload: 0x00=shutdown, 0x01=power on */
+                if (app_cmd.its_rx_event.len < 1) {
+                    LOG_WRN("ITS_RX_CMD_WIFI: missing param");
+                    break;
+                }
+                uint8_t v = app_cmd.its_rx_event.data[0];
+
+                if (v == 0x00) {
+                    printk("Wi-Fi: shutdown\n");
+                    /* 如果后续要真的关 Wi-Fi，可以在此处调用 nRF7002 的停电或 net_mgmt 操作 */
+                } else if (v == 0x01) {
+                    printk("Wi-Fi: power on\n");
+                    /* 同上，填入你的上电/初始化流程 */
+                } else {
+                    LOG_WRN("Wi-Fi: unknown param 0x%02X", v);
+                }
+                break;
+            }
+
+		case ITS_RX_CMD_WIFIACTIVE: { 
+ 		uint8_t x = app_cmd.its_rx_event.data[0];
+		if (!client_state_socket.stream_active && x == 0x01) {
+        client_state_socket.req_stream = 1;
+		printk("WIFI ACTIVE\n");
+    		}
+			   
+		if (client_state_socket.stream_active && x == 0x00) {
+             printk("WIFI INACTIVE\n");
+            client_state_socket.req_stream_stop = 1;
+        }
+			  
+
+			// case ITS_RX_CMD_BLEACTIVE: { }
+			// 	printk("BLE ACTIVE\n");
+
+			//    printk("BLE INACTIVE\n");
+		}
 	break;
 
 			

@@ -80,8 +80,8 @@ struct client_state {
     uint8_t req_stream_stop : 1;
     uint8_t stream_active   : 1;
 };
-static struct client_state client_state_ble    = {0};
-static struct client_state client_state_socket = {0};
+ struct client_state client_state_ble    = {0};
+ struct client_state client_state_socket = {0};
 
 /* ========== 速率统计 & 调试计数 ========= */
 static void on_timer_count_bytes_func(struct k_timer *timer);
