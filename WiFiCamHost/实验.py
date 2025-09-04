@@ -2,9 +2,11 @@
 # -*- coding: utf-8 -*-
 
 import sys
-import time
-import asyncio
 import socket
+import configparser
+import time
+import os
+import asyncio
 from io import BytesIO
 from typing import Optional
 
@@ -13,257 +15,223 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
 
-# =============== BLE ===============
+# ====== 严格模式开关 ======
+STRICT_MODE = True
+
+# ================= BLE 常量 =================
 try:
     from bleak import BleakScanner, BleakClient
     BLE_AVAILABLE = True
 except Exception:
     BLE_AVAILABLE = False
 
-SERVICE_UUID        = "6e400001-b5a3-f393-e0a9-e50e24dcca3e"
-RX_CHAR_UUID        = "6e400002-b5a3-f393-e0a9-e50e24dcca3e"  # 写入控制
-TX_CHAR_UUID        = "6e400003-b5a3-f393-e0a9-e50e24dcca3e"  # 图像分片通知
-IMG_INFO_CHAR_UUID  = "6e400004-b5a3-f393-e0a9-e50e24dcca3e"  # 帧长度信息（可选）
+SERVICE_UUID       = "6e400001-b5a3-f393-e0a9-e50e24dcca3e"
+RX_CHAR_UUID       = "6e400002-b5a3-f393-e0a9-e50e24dcca3e"   # 写
+TX_CHAR_UUID       = "6e400003-b5a3-f393-e0a9-e50e24dcca3e"   # 图像分片通知
+IMG_INFO_CHAR_UUID = "6e400004-b5a3-f393-e0a9-e50e24dcca3e"   # 帧长度信息（可选）
 
-# =============== 图像处理（保持简单） ===============
-class ArducamMegaCameraDataProcess:
-    def __init__(self):
-        self._bytes_accum = 0
-        self._frames_accum = 0
-        self._t_start = time.time()
+def _has_jpeg_markers(buf: bytes) -> bool:
+    return len(buf) >= 4 and buf[:2] == b"\xFF\xD8" and buf[-2:] == b"\xFF\xD9"
 
-    def on_frame(self, jpeg_bytes: bytes) -> str:
-        # 保存并回显
-        try:
-            img = Image.open(BytesIO(jpeg_bytes))
-            img.save("img.jpg", "JPEG")
-            size = len(jpeg_bytes)
-        except Exception:
-            size = len(jpeg_bytes)
-
-        # 统计
-        self._bytes_accum += size
-        self._frames_accum += 1
-        now = time.time()
-        elapsed = now - self._t_start
-        msg = f"FrameSize: {size} Bytes"
-        if elapsed >= 1.0:
-            fps = self._frames_accum / elapsed
-            kbps = (self._bytes_accum * 8) / 1024.0 / elapsed
-            msg += f" | FPS: {fps:.2f} | Throughput: {kbps:.2f} kbps"
-            self._t_start = now
-            self._bytes_accum = 0
-            self._frames_accum = 0
-        return msg
-
-# =============== 4:3 等比显示的 QLabel ===============
+# ============== 自适应等比显示的 Label ==============
 class AspectRatioLabel(QLabel):
-    """始终按 KeepAspectRatio 渲染当前帧，不拉伸；固定 1600×1200。"""
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._orig_pm: Optional[QPixmap] = None
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet("background:#444; color:#ddd;")
-        self.setFixedSize(1600, 1200)     # 与“原来的保持一致”：固定 1600x1200
-        self._orig_pixmap: Optional[QPixmap] = None
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-    def setPixmapKeepRatio(self, pm: QPixmap):
-        self._orig_pixmap = pm
-        if pm.isNull():
-            super().setPixmap(pm)
+    def setPixmap(self, pm: QPixmap):  # type: ignore[override]
+        self._orig_pm = QPixmap(pm)
+        self._apply_scaled()
+
+    def resizeEvent(self, e: QResizeEvent):  # type: ignore[override]
+        super().resizeEvent(e)
+        self._apply_scaled()
+
+    def _apply_scaled(self):
+        if self._orig_pm is None or self._orig_pm.isNull():
+            super().setPixmap(QPixmap())
             return
-        scaled = pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        scaled = self._orig_pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         super().setPixmap(scaled)
 
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        if self._orig_pixmap and not self._orig_pixmap.isNull():
-            scaled = self._orig_pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            super().setPixmap(scaled)
+# ================= Wi-Fi UDP 客户端（严格：只认帧化 + SOI/EOI） =================
+class SocketClient(QObject):
+    command_receiving_signal = pyqtSignal(bytes)
+    stop_signal = pyqtSignal()
 
-# =============== Wi-Fi 流接收（UDP/TCP，Auto/MJPEG/Framed） ===============
-class WiFiStreamWorker(QObject):
-    log = pyqtSignal(str)
-    frame = pyqtSignal(bytes)
-    connected = pyqtSignal()
-    disconnected = pyqtSignal()
+    def __init__(self, cam_address='192.168.1.100', cam_port=60010, local_port=60000):
+        super().__init__()
+        self.cam_address = cam_address
+        self.cam_port = cam_port
+        self.local_port = local_port
+        self.buffer_size = 65535
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._thread_running = False
-        self._sock: Optional[socket.socket] = None
-        self._mode = "UDP"      # "UDP" or "TCP"
-        self._ip = ""
-        self._port = 0
-        self._buf = bytearray()
-        self._format = "AUTO"   # "AUTO" / "MJPEG" / "FRAMED"
+        self.pc_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.pc_socket.bind(('0.0.0.0', self.local_port))
+        self.pc_socket.connect((cam_address, cam_port))
+        self.pc_socket.settimeout(0.3)
 
-    @pyqtSlot(str, int, str, str)
-    def start_connect(self, ip: str, port: int, mode: str, fmt: str):
-        """mode: 'UDP' 本地监听; 'TCP' 主动连接相机
-           fmt: 'AUTO' / 'MJPEG' / 'FRAMED'"""
-        if self._thread_running:
-            self.log.emit("[Wi-Fi] 已在运行。")
-            return
-        self._mode = mode.upper().strip()
-        self._ip = ip.strip()
-        self._port = int(port)
-        self._format = (fmt or "AUTO").upper().strip()
-        self._thread_running = True
-        QTimer.singleShot(0, self._run)
-
-    @pyqtSlot()
-    def stop(self):
-        self._thread_running = False
         try:
-            if self._sock:
-                self._sock.close()
+            self.pc_socket.send(b"HELLO")  # 打洞/注册
         except Exception:
             pass
-        self._sock = None
 
-    def _emit_disconnect(self, reason=""):
-        if reason:
-            self.log.emit(f"[Wi-Fi] 断开：{reason}")
-        else:
-            self.log.emit("[Wi-Fi] 断开。")
-        self.disconnected.emit()
+        self.running = True
+        self.stop_signal.connect(self.stop)
+        self._buf = bytearray()
 
-    def _run(self):
+    def send_command(self, hex_str: str):
         try:
-            if self._mode == "UDP":
-                self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                self._sock.settimeout(0.2)
-                self._sock.bind(("0.0.0.0", self._port))
-                self.log.emit(f"[Wi-Fi][UDP] 本地监听 0.0.0.0:{self._port}")
-                # 如果填写了相机 IP，则先发一个 “HELLO” 让对端知道回哪个端口
-                if self._ip:
-                    try:
-                        self._sock.sendto(b"HELLO", (self._ip, self._port))
-                        self.log.emit(f"[Wi-Fi][UDP] 已向 {self._ip}:{self._port} 发送 HELLO。")
-                    except Exception as e:
-                        self.log.emit(f"[Wi-Fi][UDP][WARN] HELLO 发送失败：{e}")
-                self.connected.emit()
-                while self._thread_running:
-                    try:
-                        data, _ = self._sock.recvfrom(65535)
-                    except socket.timeout:
-                        continue
-                    except Exception as e:
-                        self._emit_disconnect(str(e))
-                        break
-                    self._buf.extend(data)
-                    self._process_buffer()
-            else:
-                # TCP 主动连接
-                if not self._ip:
-                    self._emit_disconnect("TCP 模式需要填写相机 IP。")
-                    return
-                self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                self._sock.settimeout(5.0)
-                self.log.emit(f"[Wi-Fi][TCP] 连接 {self._ip}:{self._port} ...")
-                self._sock.connect((self._ip, self._port))
-                self._sock.settimeout(0.5)
-                self.log.emit("[Wi-Fi][TCP] 已连接。")
-                self.connected.emit()
-                while self._thread_running:
-                    try:
-                        chunk = self._sock.recv(65536)
-                        if not chunk:
-                            self._emit_disconnect("对端关闭。")
-                            break
-                    except socket.timeout:
-                        continue
-                    except Exception as e:
-                        self._emit_disconnect(str(e))
-                        break
-                    self._buf.extend(chunk)
-                    self._process_buffer()
+            data = bytes.fromhex(hex_str.replace(" ", ""))
+            self.pc_socket.send(data)
+        except Exception:
+            QMessageBox.critical(None, "Error", "Fail to send command (UDP)")
+
+    def run(self):
+        try:
+            while self.running:
+                try:
+                    data = self.pc_socket.recv(self.buffer_size)
+                except socket.timeout:
+                    continue
+                except Exception:
+                    if self.running:
+                        QMessageBox.critical(None, "Error", "Fail to receive packets (UDP)")
+                    break
+
+                self._buf.extend(data)
+
+                # 严格模式：仅帧化提取；禁用 MJPEG 兜底
+                made = True
+                while made:
+                    made = self._try_extract_framed()
+
+                if len(self._buf) > 8 * 1024 * 1024:
+                    del self._buf[:4 * 1024 * 1024]
         finally:
             self.stop()
 
-    # --------- 解析调度：支持 AUTO / MJPEG / FRAMED ---------
-    def _process_buffer(self):
-        made = True
-        while made:
-            made = False
-            # 优先处理“帧化”格式（避免把 header 中的 FF D9 误判为 EOI）
-            if self._format in ("AUTO", "FRAMED"):
-                if self._try_extract_framed():
-                    made = True
-                    continue
-            if self._format in ("AUTO", "MJPEG"):
-                if self._try_extract_mjpeg():
-                    made = True
+    def stop(self):
+        self.running = False
+        try:
+            self.pc_socket.close()
+        except Exception:
+            pass
 
-    # --------- 帧化格式：FF AA | type | len[3:7] | payload | FF BB ---------
+    # 帧化：FF AA | type | len(4 LE) | payload | FF BB （严格校验 JPEG 头尾）
     def _try_extract_framed(self) -> bool:
         s = self._buf.find(b"\xFF\xAA")
         if s == -1:
             return False
         if s > 0:
             del self._buf[:s]
-
         if len(self._buf) < 7:
             return False
+
         frame_type = self._buf[2]
         payload_len = int.from_bytes(self._buf[3:7], "little", signed=False)
         total = 7 + payload_len + 2
-        if payload_len < 0 or payload_len > 10_000_000:
-            del self._buf[:2]   # 异常长度，跳过起始标志
+        if payload_len <= 0 or payload_len > 10_000_000:
+            del self._buf[:2]
             return True
         if len(self._buf) < total:
             return False
         if self._buf[total-2:total] != b"\xFF\xBB":
-            del self._buf[0:2]  # 尾标错，滑动窗口
+            del self._buf[:2]
             return True
 
-        payload = bytes(self._buf[7:7+payload_len])
-        if frame_type == 0x01:
-            self.frame.emit(payload)
-        else:
-            self.log.emit(f"[Wi-Fi][FRAMED] 非图像 type=0x{frame_type:02X}, {payload_len}B（已忽略）")
+        # 严格：仅当 type=0x01 时检查 JPEG 头尾
+        if frame_type == 0x01 and STRICT_MODE:
+            payload = self._buf[7:7+payload_len]
+            if not _has_jpeg_markers(payload):
+                del self._buf[:total]  # 丢弃该帧
+                return True
 
+        full = bytes(self._buf[:total])
+        self.command_receiving_signal.emit(full)
         del self._buf[:total]
         return True
 
-    # --------- 纯 MJPEG（按 SOI/EOI 提取） ---------
-    def _try_extract_mjpeg(self) -> bool:
-        j = self._buf.find(b"\xFF\xD9")  # EOI
-        if j == -1:
-            return False
-        s = self._buf.rfind(b"\xFF\xD8", 0, j+2)  # SOI
-        if s == -1:
-            s = 0
-        frame = bytes(self._buf[s:j+2])
-        self.frame.emit(frame)
-        del self._buf[:j+2]
-        return True
+# ================= UDP 帧解析/显示（再次做严格 JPEG 校验） =================
+class ArducamMegaCameraDataProcess:
+    def __init__(self):
+        self._bytes_accum = 0
+        self._frames_accum = 0
+        self._t0 = time.time()
 
-# =============== BLE Worker（自动重连） ===============
+    def process_command(self, command: bytes):
+        if len(command) < 9:
+            return "Invalid packet"
+
+        if not command.startswith(b'\xFF\xAA') or not command.endswith(b'\xFF\xBB'):
+            return "Invalid start/stop marker"
+
+        ctype = command[2]
+        if ctype == 0x01:
+            n = int.from_bytes(command[3:7], "little")
+            frame = command[7:7+n]
+            if STRICT_MODE and not _has_jpeg_markers(frame):
+                return "Dropped frame: invalid JPEG markers"
+            return self._on_jpeg(n, frame)
+        elif ctype == 0x02:
+            n = int.from_bytes(command[3:7], "little")
+            info = command[7:7+n].decode('utf-8', errors='ignore')
+            return f"Connected to WiFi Camera!\n{info}"
+        else:
+            return f"Type 0x{ctype:02X} ignored"
+
+    def _on_jpeg(self, size: int, buf: bytes):
+        try:
+            Image.open(BytesIO(buf)).save("img.jpg", "JPEG")
+        except Exception:
+            pass
+
+        self._bytes_accum += size
+        self._frames_accum += 1
+        now = time.time()
+        dt = now - self._t0
+        msg = f"FrameSize: {size} Bytes"
+        if dt >= 1.0:
+            fps = self._frames_accum / dt
+            kbps = (self._bytes_accum * 8) / 1024.0 / dt
+            msg += f" | FPS: {fps:.2f} | Throughput: {kbps:.2f} kbps"
+            self._t0 = now
+            self._bytes_accum = 0
+            self._frames_accum = 0
+        return msg
+
+# ================= BLE Worker（严格：仅长度模式 + JPEG 头尾校验） =================
 class BLEWorker(QObject):
     log = pyqtSignal(str)
-    frame = pyqtSignal(bytes)       # 完整 JPEG 帧
+    frame = pyqtSignal(bytes)        # 完整 JPEG
     connected = pyqtSignal()
     disconnected = pyqtSignal()
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    @property
+    def is_connected(self):
+        return bool(self._client and self._client.is_connected)
+
+    def __init__(self):
+        super().__init__()
         self._loop = None
         self._task = None
-        self._stop_evt = None
+        self._stop_evt: Optional[asyncio.Event] = None
+        self._poke_evt: Optional[asyncio.Event] = None
         self._client: Optional[BleakClient] = None
 
-        # 组帧状态
+        # 组帧
         self._frame_expected = 0
         self._frame_buf = bytearray()
         self._write_pos = 0
-        self._last_frame_ts = 0.0
 
     @pyqtSlot()
     def start(self):
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
         self._stop_evt = asyncio.Event()
+        self._poke_evt = asyncio.Event()
         self._task = self._loop.create_task(self._main())
         try:
             self._loop.run_until_complete(self._task)
@@ -289,9 +257,13 @@ class BLEWorker(QObject):
         if self._loop and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._stop_evt.set)
 
+    @pyqtSlot()
+    def poke(self):
+        if self._loop and self._poke_evt and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._poke_evt.set)
+
     @pyqtSlot(bytes)
     def send_raw(self, payload: bytes):
-        # 在线程安全上下文中调度 BLE 写
         if self._loop and self._client and self._client.is_connected:
             async def _send():
                 try:
@@ -304,15 +276,14 @@ class BLEWorker(QObject):
             self.log.emit("[BLE][TX][ERR] Not connected.")
 
     async def _main(self):
-        """自动扫描 + 自动重连循环，直到 stop_evt 设置。"""
         backoff = 1.0
         while not self._stop_evt.is_set():
             try:
                 self.log.emit("[BLE] Scanning by service UUID...")
                 addr = await self._find_addr(timeout=8.0)
                 if not addr:
-                    self.log.emit("[BLE] 未找到目标设备，重试中...")
-                    await asyncio.sleep(backoff)
+                    self.log.emit("[BLE] 未找到目标设备。")
+                    await self._sleep_or_poke(backoff)
                     backoff = min(backoff * 1.5, 5.0)
                     continue
                 backoff = 1.0
@@ -322,14 +293,13 @@ class BLEWorker(QObject):
                     await client.connect()
                     if not client.is_connected:
                         self.log.emit("[BLE][ERR] Connect failed.")
-                        await asyncio.sleep(1.0)
+                        await self._sleep_or_poke(1.0)
                         continue
 
                     self._client = client
                     self.connected.emit()
                     self.log.emit(f"[BLE] Connected: {addr}")
 
-                    # 订阅通知
                     try:
                         await client.start_notify(IMG_INFO_CHAR_UUID, self._img_info_handler)
                     except Exception as e:
@@ -359,21 +329,26 @@ class BLEWorker(QObject):
                     except Exception:
                         pass
 
-                    self.disconnected.emit()
-                    self.log.emit("[BLE] Disconnected. Will retry...")
-
-                    # 重置组帧状态
+                    self._client = None
                     self._frame_expected = 0
                     self._frame_buf = bytearray()
                     self._write_pos = 0
-                    self._client = None
+                    self.disconnected.emit()
+                    self.log.emit("[BLE] Disconnected. Will retry...")
 
-                    await asyncio.sleep(backoff)
+                    await self._sleep_or_poke(backoff)
                     backoff = min(backoff * 1.5, 5.0)
 
             except Exception as e:
                 self.log.emit(f"[BLE][Loop][ERR] {e}")
-                await asyncio.sleep(1.0)
+                await self._sleep_or_poke(1.0)
+
+    async def _sleep_or_poke(self, seconds: float):
+        self._poke_evt.clear()
+        try:
+            await asyncio.wait_for(self._poke_evt.wait(), timeout=seconds)
+        except asyncio.TimeoutError:
+            pass
 
     async def _find_addr(self, timeout: float = 8.0) -> Optional[str]:
         def _filter(d, ad):
@@ -382,7 +357,7 @@ class BLEWorker(QObject):
         dev = await BleakScanner.find_device_by_filter(_filter, timeout=timeout)
         return dev.address if dev else None
 
-    # ============ 组帧 ============
+    # ---- 组帧：严格只用 IMG_INFO 长度；到点后校验 JPEG 头尾 ----
     def _parse_img_info_length(self, payload: bytes) -> int:
         if len(payload) >= 5:
             n = int.from_bytes(payload[1:5], "little")
@@ -398,23 +373,14 @@ class BLEWorker(QObject):
         size = self._parse_img_info_length(bytes(data))
         self._frame_expected = size
         self._write_pos = 0
-        self._last_frame_ts = time.monotonic()
         if size > 0:
             self._frame_buf = bytearray(size)
-            self.log.emit(f"[BLE] IMG_INFO: expect {size} bytes")
         else:
             self._frame_buf = bytearray()
-
-    def _complete_frame(self, buf: bytes):
-        self.frame.emit(buf)
-        self._frame_expected = 0
-        self._frame_buf = bytearray()
-        self._write_pos = 0
 
     def _tx_handler(self, _sender, data: bytearray):
         chunk = bytes(data)
 
-        # IMG_INFO 模式
         if self._frame_expected > 0:
             view = memoryview(chunk)
             while len(view):
@@ -424,249 +390,274 @@ class BLEWorker(QObject):
                     self._frame_buf[self._write_pos:self._write_pos+n] = view[:n]
                     self._write_pos += n
                     view = view[n:]
+
                 if self._write_pos >= self._frame_expected:
-                    self._complete_frame(bytes(self._frame_buf[:self._write_pos]))
-                    if len(view):
-                        # 余量当作无长度模式残片
-                        self._frame_buf = bytearray()
-                        self._frame_buf.extend(view)
-                        self._scan_and_split_eoi()
-                        break
+                    frame_bytes = bytes(self._frame_buf[:self._write_pos])
+                    if STRICT_MODE and not _has_jpeg_markers(frame_bytes):
+                        self.log.emit("[BLE] Dropped frame: invalid JPEG markers")
+                    else:
+                        self.frame.emit(frame_bytes)
+
+                    # 严格模式：到点即复位
+                    self._frame_expected = 0
+                    self._frame_buf = bytearray()
+                    self._write_pos = 0
+                    break
         else:
-            # 无长度模式：找 EOI FF D9
-            self._frame_buf.extend(chunk)
-            self._scan_and_split_eoi()
+            # 严格模式：没有 IMG_INFO 就忽略（不做 EOI 兜底）
+            return
 
-    def _scan_and_split_eoi(self):
-        i = 0
-        while True:
-            j = self._frame_buf.find(b"\xFF\xD9")
-            if j == -1:
-                break
-            frame_bytes = bytes(self._frame_buf[:j+2])
-            self._complete_frame(frame_bytes)
-            self._frame_buf = self._frame_buf[j+2:]
-            i = 0
-
-# =============== GUI ===============
+# ================= GUI（紧凑自适应） =================
 class WifiCamHostGUI(QMainWindow):
-    # 用信号把 GUI 参数安全地发到跨线程的 worker（避免 PyQt 没有 Q_ARG 的问题）
-    sig_wifi_connect = pyqtSignal(str, int, str, str)
-    sig_wifi_disconnect = pyqtSignal()
-
     def __init__(self):
         super().__init__()
-        self.resize(1200, 900)
-        self.setWindowTitle("BLE/Wi-Fi Camera Host")
+        self.setWindowTitle("WiFi/BLE Camera Host")
+        self.resize(1180, 780)
         self.setWindowIcon(QIcon("icon.png"))
 
-        if not BLE_AVAILABLE:
-            QMessageBox.critical(self, "Error", "Bleak not available. Please install bleak.")
-            sys.exit(1)
+        # 读取配置
+        self.config = configparser.ConfigParser()
+        self.config.read('config.ini')
+        target_ip = self.config.get('DEFAULT', 'TargetIP', fallback='192.168.1.100')
+        target_port = int(self.config.get('DEFAULT', 'TargetPort', fallback='60010'))
+        self.target_server = (target_ip, target_port)
 
+        # 线程
+        self.client: Optional[SocketClient] = None
+        self.socket_thread: Optional[QThread] = None
+        self.ble_thread: Optional[QThread] = None
+        self.ble_worker: Optional[BLEWorker] = None
+
+        # 解析器
         self.camera = ArducamMegaCameraDataProcess()
 
-        # BLE 线程
+        self._build_ui()
+        self._start_ble_auto()
+
+    def _build_ui(self):
+        main = QWidget()
+        root = QVBoxLayout(main)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(6)
+        root.addWidget(splitter)
+
+        # 左：视频（自适应等比）
+        left = QWidget()
+        lyt = QVBoxLayout(left)
+        lyt.setContentsMargins(0, 0, 0, 0)
+        lyt.setSpacing(6)
+
+        self.video_label = AspectRatioLabel("Video/Image will show here!")
+        self.video_label.setStyleSheet("background:#222; color:#ddd; border-radius:6px;")
+        self.video_label.setMinimumSize(420, 320)
+        lyt.addWidget(self.video_label)
+
+        splitter.addWidget(left)
+
+        # 右：侧栏（更紧凑）
+        right = QWidget()
+        rlyt = QVBoxLayout(right)
+        rlyt.setContentsMargins(0, 0, 0, 0)
+        rlyt.setSpacing(8)
+
+        # Wi-Fi 区
+        wifi_box = QGroupBox("Wi-Fi Receiver")
+        wifi_box.setStyleSheet("QGroupBox{font-weight:600;}")
+        wlyt = QGridLayout(wifi_box)
+        wlyt.setHorizontalSpacing(6)
+        wlyt.setVerticalSpacing(6)
+        wlyt.setContentsMargins(8, 10, 8, 8)
+
+        lbl_addr = QLabel("Target WiFi Camera Address")
+        self.target_server_entry = QLineEdit(f"{self.target_server[0]}:{self.target_server[1]}")
+        self.target_server_entry.setPlaceholderText("ip:port")
+        self.target_server_entry.textChanged.connect(self._update_target_server)
+        self.target_server_entry.setClearButtonEnabled(True)
+
+        btn_wifi_connect = QPushButton("Wi-Fi Connect")
+        btn_wifi_connect.clicked.connect(self._on_wifi_connect_clicked)
+        btn_wifi_disconnect = QPushButton("Wi-Fi Disconnect")
+        btn_wifi_disconnect.clicked.connect(self._on_wifi_disconnect_clicked)
+
+        wlyt.addWidget(lbl_addr,               0, 0, 1, 2)
+        wlyt.addWidget(self.target_server_entry,1, 0, 1, 2)
+        wlyt.addWidget(btn_wifi_connect,       2, 0, 1, 1)
+        wlyt.addWidget(btn_wifi_disconnect,    2, 1, 1, 1)
+
+        rlyt.addWidget(wifi_box)
+
+        # BLE 区
+        ble_box = QGroupBox("BLE Control")
+        ble_box.setStyleSheet("QGroupBox{font-weight:600;}")
+        blyt = QGridLayout(ble_box)
+        blyt.setHorizontalSpacing(6)
+        blyt.setVerticalSpacing(6)
+        blyt.setContentsMargins(8, 10, 8, 8)
+
+        self.btn_ble_connect = QPushButton("BLE Connect")
+        self.btn_ble_connect.clicked.connect(self._on_ble_connect_clicked)
+        self.ble_cmd_edit = QLineEdit()
+        self.ble_cmd_edit.setPlaceholderText("Hex bytes, e.g. 0x09 0x01  （启用 Wi-Fi 推流）")
+        self.ble_cmd_edit.returnPressed.connect(self._on_ble_send_cmd)
+        btn_send = QPushButton("Send")
+        btn_send.clicked.connect(self._on_ble_send_cmd)
+
+        blyt.addWidget(self.btn_ble_connect, 0, 0, 1, 2)
+        blyt.addWidget(self.ble_cmd_edit,    1, 0, 1, 1)
+        blyt.addWidget(btn_send,             1, 1, 1, 1)
+
+        rlyt.addWidget(ble_box)
+
+        # 日志（更轻量）
+        log_box = QGroupBox("Log")
+        log_box.setStyleSheet("QGroupBox{font-weight:600;}")
+        lbox = QVBoxLayout(log_box)
+        lbox.setContentsMargins(8, 10, 8, 8)
+        lbox.setSpacing(6)
+
+        self.log_text = QPlainTextEdit("严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n")
+        self.log_text.setReadOnly(True)
+        self.log_text.setMinimumHeight(180)
+
+        btn_clear = QPushButton("Clear Log")
+        btn_clear.setFixedHeight(28)
+        btn_clear.clicked.connect(lambda: self.log_text.clear())
+
+        lbox.addWidget(self.log_text)
+        lbox.addWidget(btn_clear)
+
+        rlyt.addWidget(log_box)
+        rlyt.addStretch(1)
+
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)  # 左侧更宽
+        splitter.setStretchFactor(1, 2)  # 右侧次之
+
+        self.setCentralWidget(main)
+
+    # ---------- BLE 启动 ----------
+    def _start_ble_auto(self):
+        if not BLE_AVAILABLE:
+            QMessageBox.critical(self, "BLE Missing", "Bleak not available. Please install bleak.")
+            return
         self.ble_thread = QThread()
         self.ble_worker = BLEWorker()
         self.ble_worker.moveToThread(self.ble_thread)
         self.ble_thread.started.connect(self.ble_worker.start)
-        self.ble_worker.log.connect(self._append_log)
+        self.ble_worker.log.connect(self._log)
         self.ble_worker.frame.connect(self._on_ble_frame)
-        self.ble_worker.connected.connect(lambda: self._append_log("[BLE] Connected."))
-        self.ble_worker.disconnected.connect(lambda: self._append_log("[BLE] Disconnected."))
-
-        # Wi-Fi 线程
-        self.wifi_thread = QThread()
-        self.wifi_worker = WiFiStreamWorker()
-        self.wifi_worker.moveToThread(self.wifi_thread)
-        self.wifi_worker.log.connect(self._append_log)
-        self.wifi_worker.frame.connect(self._on_wifi_frame)
-        self.wifi_worker.connected.connect(lambda: self._append_log("[Wi-Fi] Connected."))
-        self.wifi_worker.disconnected.connect(lambda: self._append_log("[Wi-Fi] Disconnected."))
-
-        # 连接 GUI 信号到 worker 槽（QueuedConnection）
-        self.sig_wifi_connect.connect(self.wifi_worker.start_connect, Qt.QueuedConnection)
-        self.sig_wifi_disconnect.connect(self.wifi_worker.stop, Qt.QueuedConnection)
-
-        self.create_layout()
-
-        # 程序启动即连接 BLE（自动重连）
+        self.ble_worker.connected.connect(self._on_ble_connected)
+        self.ble_worker.disconnected.connect(self._on_ble_disconnected)
         self.ble_thread.start()
 
-    def create_layout(self):
-        main = QWidget()
-        layout = QVBoxLayout(main)
-        splitter = QSplitter(Qt.Horizontal)
-        layout.addWidget(splitter)
+    # ================= 事件 =================
+    def _log(self, s: str):
+        self.log_text.appendPlainText(s)
 
-        # 左：视频显示（固定 1600×1200）
-        left = QWidget()
-        left_lyt = QVBoxLayout(left)
-        self.video_label = AspectRatioLabel("Video/Image will show here!")
-        left_lyt.addWidget(self.video_label, alignment=Qt.AlignCenter)
-        splitter.addWidget(left)
+    def _on_ble_connect_clicked(self):
+        if self.ble_worker and not self.ble_worker.is_connected:
+            self._log("[BLE] Manual scan requested.")
+            self.ble_worker.poke()
 
-        # 右：日志 + 命令 + Wi-Fi
-        right = QWidget()
-        rlyt = QVBoxLayout(right)
-
-        # 日志
-        log_group = QGroupBox("Log")
-        log_lyt = QVBoxLayout(log_group)
-        self.log_text = QTextEdit()
-        self.log_text.setReadOnly(True)
-        self.log_text.setPlaceholderText("BLE/Wi-Fi logs will appear here.")
-        log_lyt.addWidget(self.log_text)
-        rlyt.addWidget(log_group)
-
-        # 命令输入（BLE）
-        cmd_group = QGroupBox("Send Command (BLE -> RX_CHAR)")
-        cmd_lyt = QVBoxLayout(cmd_group)
-
-        tip = QLabel("输入十六进制字节，空格分隔，例如：\n"
-                     "  0x08 0x01   （使能 Wi-Fi 传输）\n"
-                     "  0x02 0x01   （使能 BLE 传输）\n"
-                     "按 Enter 或点击 Send 发送。")
-        tip.setWordWrap(True)
-        cmd_lyt.addWidget(tip)
-
-        row = QHBoxLayout()
-        self.cmd_edit = QLineEdit()
-        self.cmd_edit.setPlaceholderText("e.g. 0x08 0x01")
-        self.cmd_edit.returnPressed.connect(self._on_send_clicked)
-        row.addWidget(self.cmd_edit)
-
-        send_btn = QPushButton("Send")
-        send_btn.clicked.connect(self._on_send_clicked)
-        row.addWidget(send_btn)
-        cmd_lyt.addLayout(row)
-
-        rlyt.addWidget(cmd_group)
-
-        # === Wi-Fi 地址 + Connect 区 ===
-        wifi_group = QGroupBox("Wi-Fi 图像接收")
-        wlyt = QGridLayout(wifi_group)
-
-        self.wifi_mode = QComboBox()
-        self.wifi_mode.addItems(["UDP (本地监听)", "TCP (主动连接)"])
-
-        self.wifi_format = QComboBox()
-        self.wifi_format.addItems(["Auto", "MJPEG (EOI)", "Framed (FFAA/len/FFBB)"])
-
-        self.wifi_ip_edit = QLineEdit()
-        self.wifi_ip_edit.setPlaceholderText("Wi-Fi 地址（TCP 模式需填相机 IP；UDP 可留空）")
-
-        self.wifi_port = QSpinBox()
-        self.wifi_port.setRange(1, 65535)
-        self.wifi_port.setValue(5000)
-
-        self.wifi_connect_btn = QPushButton("Wi-Fi Connect")
-        self.wifi_disconnect_btn = QPushButton("Wi-Fi Disconnect")
-
-        self.wifi_connect_btn.clicked.connect(self._on_wifi_connect_clicked)
-        self.wifi_disconnect_btn.clicked.connect(self._on_wifi_disconnect_clicked)
-
-        # 布局：5列
-        # row0: 模式 | combobox | 格式 | combobox | （空）
-        wlyt.addWidget(QLabel("模式："), 0, 0)
-        wlyt.addWidget(self.wifi_mode, 0, 1)
-        wlyt.addWidget(QLabel("格式："), 0, 2)
-        wlyt.addWidget(self.wifi_format, 0, 3, 1, 2)
-
-        # row1: IP 标签 | IP 输入(跨2列) | 端口标签 | 端口
-        wlyt.addWidget(QLabel("Wi-Fi 地址(IP)："), 1, 0)
-        wlyt.addWidget(self.wifi_ip_edit, 1, 1, 1, 2)
-        wlyt.addWidget(QLabel("端口："), 1, 3)
-        wlyt.addWidget(self.wifi_port, 1, 4)
-
-        # row2: 占位
-        wlyt.addWidget(self.wifi_connect_btn, 2, 3)
-        wlyt.addWidget(self.wifi_disconnect_btn, 2, 4)
-
-        rlyt.addWidget(wifi_group)
-
-        # 清空日志按钮
-        clear_btn = QPushButton("Clear Log")
-        clear_btn.clicked.connect(lambda: self.log_text.clear())
-        rlyt.addWidget(clear_btn)
-
-        rlyt.addStretch(1)
-        splitter.addWidget(right)
-        self.setCentralWidget(main)
-
-    # =============== 事件处理 ===============
-    def _append_log(self, text: str):
-        self.log_text.append(text)
-
-    def _display_jpeg(self, jpeg_bytes: bytes):
-        try:
-            with open("img.jpg", "wb") as f:
-                f.write(jpeg_bytes)
-            pm = QPixmap("img.jpg")
-            if not pm.isNull():
-                self.video_label.setPixmapKeepRatio(pm)
-        except Exception as e:
-            self._append_log(f"[Display][ERR] {e}")
-
-    def _on_ble_frame(self, jpeg_bytes: bytes):
-        try:
-            msg = self.camera.on_frame(jpeg_bytes)
-            self._append_log("[BLE] " + msg)
-            self._display_jpeg(jpeg_bytes)
-        except Exception as e:
-            self._append_log(f"[BLE][Frame][ERR] {e}")
-
-    def _on_wifi_frame(self, jpeg_bytes: bytes):
-        try:
-            msg = self.camera.on_frame(jpeg_bytes)
-            self._append_log("[Wi-Fi] " + msg)
-            self._display_jpeg(jpeg_bytes)
-        except Exception as e:
-            self._append_log(f"[Wi-Fi][Frame][ERR] {e}")
-
-    def _on_send_clicked(self):
-        text = self.cmd_edit.text().strip()
-        if not text:
+    def _on_ble_send_cmd(self):
+        txt = self.ble_cmd_edit.text().strip()
+        if not txt:
             return
         try:
-            payload = self._parse_hex_bytes(text)
+            payload = self._parse_hex_bytes(txt)
         except ValueError as e:
             QMessageBox.critical(self, "Invalid hex", str(e))
             return
-        self.ble_worker.send_raw(payload)
-        self._append_log(f"[GUI] Sent: {payload.hex(' ')}")
+        if self.ble_worker:
+            self.ble_worker.send_raw(payload)
+            self._log(f"[GUI] BLE TX: {payload.hex(' ')}")
+
+    def _on_ble_connected(self):
+        self._log("[BLE] Connected.")
+        self.btn_ble_connect.setText("Connected")
+        self.btn_ble_connect.setEnabled(False)
+
+    def _on_ble_disconnected(self):
+        self._log("[BLE] Disconnected.")
+        self.btn_ble_connect.setText("BLE Connect")
+        self.btn_ble_connect.setEnabled(True)
+
+    def _on_ble_frame(self, jpeg_bytes: bytes):
+        try:
+            pm = QPixmap()
+            if pm.loadFromData(jpeg_bytes):
+                self.video_label.setPixmap(pm)  # 自适应等比
+            else:
+                # 兼容：解码失败就按旧方案走文件
+                with open("img.jpg", "wb") as f:
+                    f.write(jpeg_bytes)
+                self.video_label.setPixmap(QPixmap("img.jpg"))
+        except Exception as e:
+            self._log(f"[BLE][Frame][ERR] {e}")
 
     def _on_wifi_connect_clicked(self):
-        mode_text = self.wifi_mode.currentText()
-        mode = "UDP" if "UDP" in mode_text else "TCP"
-        ip = self.wifi_ip_edit.text().strip()
-        port = int(self.wifi_port.value())
+        ip, port = self.target_server
+        try:
+            if self.client is not None:
+                self.client.stop_signal.emit()
+                self.client.stop()
+                self.socket_thread.quit()
+                self.socket_thread.wait()
+        except Exception:
+            pass
 
-        fmt_text = self.wifi_format.currentText()
-        if "MJPEG" in fmt_text:
-            fmt = "MJPEG"
-        elif "Framed" in fmt_text or "FFAA" in fmt_text:
-            fmt = "FRAMED"
-        else:
-            fmt = "AUTO"
-
-        if not self.wifi_thread.isRunning():
-            self.wifi_thread.start()
-
-        # 通过信号把参数发给 worker（线程安全）
-        self.sig_wifi_connect.emit(ip, port, mode, fmt)
-        self._append_log(f"[Wi-Fi] 尝试 {mode} 模式, 格式={fmt}, IP={ip or 'N/A'}, Port={port}")
+        self.socket_thread = QThread()
+        self.client = SocketClient(ip, port, local_port=60000)
+        self.client.moveToThread(self.socket_thread)
+        self.socket_thread.started.connect(self.client.run)
+        self.client.command_receiving_signal.connect(self._on_udp_frame)
+        self.socket_thread.start()
+        self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
+        try:
+            self.client.send_command("0F")  # 可选：唤醒/握手
+        except Exception:
+            pass
 
     def _on_wifi_disconnect_clicked(self):
-        self.sig_wifi_disconnect.emit()
+        try:
+            if self.client:
+                self.client.command_receiving_signal.disconnect(self._on_udp_frame)
+        except Exception:
+            pass
+        try:
+            if self.client:
+                self.client.stop_signal.emit()
+                self.client.stop()
+            if self.socket_thread:
+                self.socket_thread.quit()
+                self.socket_thread.wait()
+        except Exception:
+            pass
+        self.client = None
+        self.socket_thread = None
+        self._log("[Wi-Fi] Disconnected.")
+
+    def _on_udp_frame(self, full_frame: bytes):
+        msg = self.camera.process_command(full_frame)
+        self._log(msg)
+        if msg.startswith("FrameSize"):
+            # 旧路径仍写 img.jpg，这里直接加载并自适应显示
+            if os.path.exists("img.jpg"):
+                self.video_label.setPixmap(QPixmap("img.jpg"))
+
+    def _update_target_server(self, text):
+        if ':' in text:
+            ip, port = text.split(':', 1)
+            try:
+                self.target_server = (ip.strip(), int(port.strip()))
+            except Exception:
+                pass
 
     @staticmethod
     def _parse_hex_bytes(s: str) -> bytes:
-        """
-        支持格式：
-          "0x08 0x01" / "08 01" / "8 1" / "08,01"
-        """
         tokens = (
             s.replace(",", " ")
              .replace("\n", " ")
@@ -683,35 +674,44 @@ class WifiCamHostGUI(QMainWindow):
             if not t:
                 raise ValueError(f"Bad token: '{tok}'")
             try:
-                val = int(t, 16)
+                v = int(t, 16)
             except Exception:
                 raise ValueError(f"Bad hex token: '{tok}'")
-            if not (0 <= val <= 255):
+            if not (0 <= v <= 255):
                 raise ValueError(f"Byte out of range (0-255): '{tok}'")
-            out.append(val)
+            out.append(v)
         return bytes(out)
 
-    # =============== 关闭清理 ===============
     def closeEvent(self, event):
+        # UDP
+        try:
+            if self.client:
+                self.client.stop_signal.emit()
+                self.client.stop()
+            if self.socket_thread:
+                self.socket_thread.quit()
+                self.socket_thread.wait()
+        except Exception:
+            pass
+        # BLE
         try:
             if self.ble_worker:
                 self.ble_worker.stop()
             if self.ble_thread:
                 self.ble_thread.quit()
                 self.ble_thread.wait()
-
-            if self.wifi_worker:
-                self.wifi_worker.stop()
-            if self.wifi_thread:
-                self.wifi_thread.quit()
-                self.wifi_thread.wait()
         except Exception:
             pass
         event.accept()
 
-# =============== main ===============
+# ================= main =================
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    # 更紧凑全局字体/间距（可按需调整）
+    font = app.font()
+    font.setPointSize(font.pointSize() - 1)
+    app.setFont(font)
+
     w = WifiCamHostGUI()
     w.show()
     sys.exit(app.exec())
