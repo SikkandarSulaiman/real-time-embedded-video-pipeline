@@ -204,7 +204,7 @@ class ArducamMegaCameraDataProcess:
 
 # ================= 简易 PID =================
 class SimplePID:
-    def __init__(self, kp=1e-6, ki=0.0, kd=0.0, i_limit=0.5, out_limit=800):
+    def __init__(self, kp=1e-6, ki=0.0, kd=0.0, i_limit=0.5, out_limit=3.0):
         self.kp = kp
         self.ki = ki
         self.kd = kd
@@ -270,11 +270,11 @@ class BLEWorker(QObject):
 
         # TXP 控制
         self._txp_enabled = False
-        self._txp_value = 8             # 当前要发的功率值（0~20）
+        self._txp_value = 8             # 当前要发的功率值（协议如需无符号可自行调整）
         self._txp_min = -40
         self._txp_max = 3
-        self._rate_target_bps: Optional[float] = None  # 目标吞吐：开启时以“当下测到的吞吐”为目标
-        self._pid = SimplePID(kp=9e-9, ki=0.0, kd=1e-10, i_limit=0.5, out_limit=800)  # 保守型参数
+        self._rate_target_bps: float = 800_000.0  # <<< 固定目标：800000 bps
+        self._pid = SimplePID(kp=9e-9, ki=0.0, kd=1e-10, i_limit=0.5, out_limit=3.0)  # 保守型参数
 
     # --- 供 GUI 调用 ---
     @pyqtSlot(bool)
@@ -284,8 +284,8 @@ class BLEWorker(QObject):
                 self._txp_enabled = enabled
                 if enabled:
                     self._pid.reset()
-                    self._rate_target_bps = None  # 下一次统计时用当前测量作为目标
-                    self.log.emit("[BLE][TXP] control enabled")
+                    # 固定目标，不再用当前速率覆盖
+                    self.log.emit("[BLE][TXP] control enabled, target = 800 kbps")
                 else:
                     self.log.emit("[BLE][TXP] control disabled")
             self._loop.call_soon_threadsafe(_do)
@@ -391,28 +391,28 @@ class BLEWorker(QObject):
 
                             self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
 
-                            # —— TXP 控制：需要开启且有速率样本时才做
+                            # —— TXP 控制（固定目标 800000 bps）
                             if self._txp_enabled:
-                                if self._rate_target_bps is None:
-                                    # 第一次：把“当前测得速率”设为目标
-                                    self._rate_target_bps = max(1.0, rate_bps)
-                                    self.log.emit(f"[BLE][TXP] target set to {self._rate_target_bps:.0f} bps")
-                                # 误差（目标-测量）
-                                err = float(self._rate_target_bps - rate_bps)
-                                delta = self._pid.step(err, seconds)   # 每秒给一个小步进
-                                self._txp_value = int(round(self._txp_value + delta))
-                                if self._txp_value < self._txp_min:
-                                    self._txp_value = self._txp_min
-                                if self._txp_value > self._txp_max:
-                                    self._txp_value = self._txp_max
+                                target = self._rate_target_bps
+                                # 如果这 1 秒完全没数据，跳过一次，避免刚开始就猛调
+                                if self._bytes_in_window > 0 or self._frames_in_window > 0:
+                                    err   = target - rate_bps
+                                    delta = self._pid.step(err, seconds)   # 每秒一个小步进
+                                    self._txp_value = int(round(self._txp_value + delta))
+                                    if self._txp_value < self._txp_min:
+                                        self._txp_value = self._txp_min
+                                    if self._txp_value > self._txp_max:
+                                        self._txp_value = self._txp_max
 
-                                # 发送 0x07 desired_txp
-                                try:
-                                    payload = bytes([0x07, self._txp_value & 0xFF])
-                                    await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
-                                    self.log.emit(f"[BLE][TXP] rate={rate_bps:.0f} -> txp={self._txp_value}")
-                                except Exception as e:
-                                    self.log.emit(f"[BLE][TXP][ERR] {e}")
+                                    try:
+                                        payload = bytes([0x07, self._txp_value & 0xFF])
+                                        await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
+                                        self.log.emit(
+                                            f"[BLE][TXP] rate={rate_bps/1000:.0f} kbps "
+                                            f"target={target/1000:.0f} kbps -> txp={self._txp_value}"
+                                        )
+                                    except Exception as e:
+                                        self.log.emit(f"[BLE][TXP][ERR] {e}")
 
                             # 清窗口
                             self._bytes_in_window = 0
@@ -441,12 +441,11 @@ class BLEWorker(QObject):
                     self._frame_buf = bytearray()
                     self._write_pos = 0
 
-                    # 清空统计和 TXP 状态（下次重连再重新建立）
+                    # 清空统计和 PID（目标保持 800000 bps）
                     self._bytes_in_window = 0
                     self._frames_in_window = 0
                     self._win_t0 = 0.0
                     self._last_rate_bps = 0.0
-                    self._rate_target_bps = None
                     self._pid.reset()
 
                     self.disconnected.emit()
@@ -649,7 +648,7 @@ class WifiCamHostGUI(QMainWindow):
         self.log_text = QPlainTextEdit(
             "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
             "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
-            "新功能：TXP control ON 后，每秒发送 0x07 <desired_txp>\n"
+            "TXP control：固定目标 800000 bps，每秒发送 0x07 <desired_txp>\n"
         )
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(180)
