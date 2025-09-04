@@ -10,7 +10,7 @@ ELF Header:
   Version:                           0x1
   Entry point address:               0xc221
   Start of program headers:          52 (bytes into file)
-  Start of section headers:          17026168 (bytes into file)
+  Start of section headers:          17026136 (bytes into file)
   Flags:                             0x5000200, Version5 EABI, soft-float ABI
   Size of this header:               52 (bytes)
   Size of program headers:           32 (bytes)
@@ -66,18 +66,18 @@ Section Headers:
   [42] noinit            NOBITS          2000d228 0dd110 05fb04 00  WA  0   0  8
   [43] .comment          PROGBITS        00000000 0dd10c 000062 01  MS  0   0  1
   [44] .debug_aranges    PROGBITS        00000000 0dd170 00e6a0 00      0   0  8
-  [45] .debug_info       PROGBITS        00000000 0eb810 9619f1 00      0   0  1
-  [46] .debug_abbrev     PROGBITS        00000000 a4d201 0700cb 00      0   0  1
-  [47] .debug_line       PROGBITS        00000000 abd2cc 1e492e 00      0   0  1
-  [48] .debug_frame      PROGBITS        00000000 ca1bfc 02f060 00      0   0  4
-  [49] .debug_str        PROGBITS        00000000 cd0c5c 06713a 01  MS  0   0  1
-  [50] .debug_loc        PROGBITS        00000000 d37d96 240694 00      0   0  1
-  [51] .debug_ranges     PROGBITS        00000000 f78430 04d8c0 00      0   0  8
-  [52] .ARM.attributes   ARM_ATTRIBUTES  00000000 fc5cf0 000038 00      0   0  1
+  [45] .debug_info       PROGBITS        00000000 0eb810 9619e5 00      0   0  1
+  [46] .debug_abbrev     PROGBITS        00000000 a4d1f5 0700cb 00      0   0  1
+  [47] .debug_line       PROGBITS        00000000 abd2c0 1e492e 00      0   0  1
+  [48] .debug_frame      PROGBITS        00000000 ca1bf0 02f060 00      0   0  4
+  [49] .debug_str        PROGBITS        00000000 cd0c50 067125 01  MS  0   0  1
+  [50] .debug_loc        PROGBITS        00000000 d37d75 240694 00      0   0  1
+  [51] .debug_ranges     PROGBITS        00000000 f78410 04d8c0 00      0   0  8
+  [52] .ARM.attributes   ARM_ATTRIBUTES  00000000 fc5cd0 000038 00      0   0  1
   [53] .last_section     PROGBITS        000dd004 0dd108 000004 00   A  0   0  1
-  [54] .symtab           SYMTAB          00000000 fc5d28 04bd80 10     55 14322  4
-  [55] .strtab           STRTAB          00000000 1011aa8 02aec4 00      0   0  1
-  [56] .shstrtab         STRTAB          00000000 103c96c 00030c 00      0   0  1
+  [54] .symtab           SYMTAB          00000000 fc5d08 04bd80 10     55 14322  4
+  [55] .strtab           STRTAB          00000000 1011a88 02aec4 00      0   0  1
+  [56] .shstrtab         STRTAB          00000000 103c94c 00030c 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),

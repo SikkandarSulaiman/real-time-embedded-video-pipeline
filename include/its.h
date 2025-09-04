@@ -40,7 +40,6 @@ enum its_rx_cmd_e {
 	ITS_RX_CMD_TXP, 
 	ITS_RX_CMD_WIFIONOFF,
 	ITS_RX_CMD_WIFIACTIVE,
-	ITS_RX_CMD_BLEACTIVE
 };
 
 struct its_rx_cb_evt_t {
