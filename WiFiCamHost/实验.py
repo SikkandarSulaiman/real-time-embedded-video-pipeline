@@ -202,7 +202,42 @@ class ArducamMegaCameraDataProcess:
             self._frames_accum = 0
         return msg
 
-# ================= BLE Worker（严格：仅长度模式 + JPEG 头尾校验） =================
+# ================= 简易 PID =================
+class SimplePID:
+    def __init__(self, kp=1e-6, ki=0.0, kd=0.0, i_limit=0.5, out_limit=800):
+        self.kp = kp
+        self.ki = ki
+        self.kd = kd
+        self.i_limit = float(i_limit)
+        self.out_limit = float(out_limit)
+        self.integral = 0.0
+        self.prev_err: Optional[float] = None
+
+    def reset(self):
+        self.integral = 0.0
+        self.prev_err = None
+
+    def step(self, err: float, dt: float) -> float:
+        if dt <= 0:
+            dt = 1e-3
+        # I
+        self.integral += err * dt
+        if self.integral > self.i_limit:
+            self.integral = self.i_limit
+        elif self.integral < -self.i_limit:
+            self.integral = -self.i_limit
+        # D
+        d = 0.0 if self.prev_err is None else (err - self.prev_err) / dt
+        self.prev_err = err
+        # PID
+        out = self.kp * err + self.ki * self.integral + self.kd * d
+        if out > self.out_limit:
+            out = self.out_limit
+        elif out < -self.out_limit:
+            out = -self.out_limit
+        return out
+
+# ================= BLE Worker（严格 + 吞吐打印 + TXP 控制） =================
 class BLEWorker(QObject):
     log = pyqtSignal(str)
     frame = pyqtSignal(bytes)        # 完整 JPEG
@@ -225,6 +260,35 @@ class BLEWorker(QObject):
         self._frame_expected = 0
         self._frame_buf = bytearray()
         self._write_pos = 0
+
+        # 吞吐统计
+        self._bytes_in_window = 0
+        self._frames_in_window = 0
+        self._win_t0 = 0.0
+        self._PRINT_EVERY = 1.0
+        self._last_rate_bps = 0.0  # 给 TXP 控制内部使用
+
+        # TXP 控制
+        self._txp_enabled = False
+        self._txp_value = 8             # 当前要发的功率值（0~20）
+        self._txp_min = -40
+        self._txp_max = 3
+        self._rate_target_bps: Optional[float] = None  # 目标吞吐：开启时以“当下测到的吞吐”为目标
+        self._pid = SimplePID(kp=9e-9, ki=0.0, kd=1e-10, i_limit=0.5, out_limit=800)  # 保守型参数
+
+    # --- 供 GUI 调用 ---
+    @pyqtSlot(bool)
+    def set_txp_control_enabled(self, enabled: bool):
+        if self._loop and not self._loop.is_closed():
+            def _do():
+                self._txp_enabled = enabled
+                if enabled:
+                    self._pid.reset()
+                    self._rate_target_bps = None  # 下一次统计时用当前测量作为目标
+                    self.log.emit("[BLE][TXP] control enabled")
+                else:
+                    self.log.emit("[BLE][TXP] control disabled")
+            self._loop.call_soon_threadsafe(_do)
 
     @pyqtSlot()
     def start(self):
@@ -309,8 +373,51 @@ class BLEWorker(QObject):
                     except Exception as e:
                         self.log.emit(f"[BLE] start_notify TX failed: {e}")
 
+                    # 重置统计窗口
+                    self._win_t0 = time.monotonic()
+                    self._bytes_in_window = 0
+                    self._frames_in_window = 0
+
                     while not self._stop_evt.is_set() and client.is_connected:
                         await asyncio.sleep(0.2)
+                        # === 每秒打印吞吐 / FPS，顺带驱动 TXP 控制 ===
+                        now = time.monotonic()
+                        if (now - self._win_t0) >= self._PRINT_EVERY:
+                            seconds = (now - self._win_t0)
+                            kbps = (self._bytes_in_window * 8) / seconds / 1000.0
+                            fps = self._frames_in_window / seconds
+                            rate_bps = kbps * 1000.0
+                            self._last_rate_bps = rate_bps
+
+                            self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
+
+                            # —— TXP 控制：需要开启且有速率样本时才做
+                            if self._txp_enabled:
+                                if self._rate_target_bps is None:
+                                    # 第一次：把“当前测得速率”设为目标
+                                    self._rate_target_bps = max(1.0, rate_bps)
+                                    self.log.emit(f"[BLE][TXP] target set to {self._rate_target_bps:.0f} bps")
+                                # 误差（目标-测量）
+                                err = float(self._rate_target_bps - rate_bps)
+                                delta = self._pid.step(err, seconds)   # 每秒给一个小步进
+                                self._txp_value = int(round(self._txp_value + delta))
+                                if self._txp_value < self._txp_min:
+                                    self._txp_value = self._txp_min
+                                if self._txp_value > self._txp_max:
+                                    self._txp_value = self._txp_max
+
+                                # 发送 0x07 desired_txp
+                                try:
+                                    payload = bytes([0x07, self._txp_value & 0xFF])
+                                    await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
+                                    self.log.emit(f"[BLE][TXP] rate={rate_bps:.0f} -> txp={self._txp_value}")
+                                except Exception as e:
+                                    self.log.emit(f"[BLE][TXP][ERR] {e}")
+
+                            # 清窗口
+                            self._bytes_in_window = 0
+                            self._frames_in_window = 0
+                            self._win_t0 = now
 
                 except Exception as e:
                     self.log.emit(f"[BLE][ERR] {e}")
@@ -333,6 +440,15 @@ class BLEWorker(QObject):
                     self._frame_expected = 0
                     self._frame_buf = bytearray()
                     self._write_pos = 0
+
+                    # 清空统计和 TXP 状态（下次重连再重新建立）
+                    self._bytes_in_window = 0
+                    self._frames_in_window = 0
+                    self._win_t0 = 0.0
+                    self._last_rate_bps = 0.0
+                    self._rate_target_bps = None
+                    self._pid.reset()
+
                     self.disconnected.emit()
                     self.log.emit("[BLE] Disconnected. Will retry...")
 
@@ -381,6 +497,9 @@ class BLEWorker(QObject):
     def _tx_handler(self, _sender, data: bytearray):
         chunk = bytes(data)
 
+        # 统计字节数（不区分是否成功组帧）
+        self._bytes_in_window += len(chunk)
+
         if self._frame_expected > 0:
             view = memoryview(chunk)
             while len(view):
@@ -396,6 +515,7 @@ class BLEWorker(QObject):
                     if STRICT_MODE and not _has_jpeg_markers(frame_bytes):
                         self.log.emit("[BLE] Dropped frame: invalid JPEG markers")
                     else:
+                        self._frames_in_window += 1
                         self.frame.emit(frame_bytes)
 
                     # 严格模式：到点即复位
@@ -404,7 +524,7 @@ class BLEWorker(QObject):
                     self._write_pos = 0
                     break
         else:
-            # 严格模式：没有 IMG_INFO 就忽略（不做 EOI 兜底）
+            # 严格：没有 IMG_INFO 就忽略，不做 EOI 兜底
             return
 
 # ================= GUI（紧凑自适应） =================
@@ -499,6 +619,13 @@ class WifiCamHostGUI(QMainWindow):
 
         self.btn_ble_connect = QPushButton("BLE Connect")
         self.btn_ble_connect.clicked.connect(self._on_ble_connect_clicked)
+
+        # TXP 控制开关（checkable）
+        self.btn_txp = QPushButton("TXP control OFF")
+        self.btn_txp.setCheckable(True)
+        self.btn_txp.setEnabled(False)
+        self.btn_txp.toggled.connect(self._on_txp_toggled)
+
         self.ble_cmd_edit = QLineEdit()
         self.ble_cmd_edit.setPlaceholderText("Hex bytes, e.g. 0x09 0x01  （启用 Wi-Fi 推流）")
         self.ble_cmd_edit.returnPressed.connect(self._on_ble_send_cmd)
@@ -506,19 +633,24 @@ class WifiCamHostGUI(QMainWindow):
         btn_send.clicked.connect(self._on_ble_send_cmd)
 
         blyt.addWidget(self.btn_ble_connect, 0, 0, 1, 2)
-        blyt.addWidget(self.ble_cmd_edit,    1, 0, 1, 1)
-        blyt.addWidget(btn_send,             1, 1, 1, 1)
+        blyt.addWidget(self.btn_txp,         1, 0, 1, 2)
+        blyt.addWidget(self.ble_cmd_edit,    2, 0, 1, 1)
+        blyt.addWidget(btn_send,             2, 1, 1, 1)
 
         rlyt.addWidget(ble_box)
 
-        # 日志（更轻量）
+        # 日志
         log_box = QGroupBox("Log")
         log_box.setStyleSheet("QGroupBox{font-weight:600;}")
         lbox = QVBoxLayout(log_box)
         lbox.setContentsMargins(8, 10, 8, 8)
         lbox.setSpacing(6)
 
-        self.log_text = QPlainTextEdit("严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n")
+        self.log_text = QPlainTextEdit(
+            "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
+            "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
+            "新功能：TXP control ON 后，每秒发送 0x07 <desired_txp>\n"
+        )
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(180)
 
@@ -562,6 +694,12 @@ class WifiCamHostGUI(QMainWindow):
             self._log("[BLE] Manual scan requested.")
             self.ble_worker.poke()
 
+    def _on_txp_toggled(self, checked: bool):
+        # 更新按钮文案
+        self.btn_txp.setText("TXP control ON" if checked else "TXP control OFF")
+        if self.ble_worker:
+            self.ble_worker.set_txp_control_enabled(checked)
+
     def _on_ble_send_cmd(self):
         txt = self.ble_cmd_edit.text().strip()
         if not txt:
@@ -580,10 +718,21 @@ class WifiCamHostGUI(QMainWindow):
         self.btn_ble_connect.setText("Connected")
         self.btn_ble_connect.setEnabled(False)
 
+        # 连接后默认开启 TXP 控制
+        self.btn_txp.setEnabled(True)
+        self.btn_txp.setChecked(True)   # 这行会触发 _on_txp_toggled，从而真正打开控制
+
     def _on_ble_disconnected(self):
         self._log("[BLE] Disconnected.")
         self.btn_ble_connect.setText("BLE Connect")
         self.btn_ble_connect.setEnabled(True)
+
+        # 断开则关闭并禁用 TXP 控制
+        self.btn_txp.blockSignals(True)
+        self.btn_txp.setChecked(False)
+        self.btn_txp.setText("TXP control OFF")
+        self.btn_txp.setEnabled(False)
+        self.btn_txp.blockSignals(False)
 
     def _on_ble_frame(self, jpeg_bytes: bytes):
         try:
@@ -591,7 +740,6 @@ class WifiCamHostGUI(QMainWindow):
             if pm.loadFromData(jpeg_bytes):
                 self.video_label.setPixmap(pm)  # 自适应等比
             else:
-                # 兼容：解码失败就按旧方案走文件
                 with open("img.jpg", "wb") as f:
                     f.write(jpeg_bytes)
                 self.video_label.setPixmap(QPixmap("img.jpg"))
@@ -644,7 +792,6 @@ class WifiCamHostGUI(QMainWindow):
         msg = self.camera.process_command(full_frame)
         self._log(msg)
         if msg.startswith("FrameSize"):
-            # 旧路径仍写 img.jpg，这里直接加载并自适应显示
             if os.path.exists("img.jpg"):
                 self.video_label.setPixmap(QPixmap("img.jpg"))
 
