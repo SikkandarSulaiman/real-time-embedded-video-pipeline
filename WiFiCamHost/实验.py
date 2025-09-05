@@ -14,6 +14,7 @@ from PIL import Image
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
+import math
 
 # ====== 严格模式开关 ======
 STRICT_MODE = True
@@ -73,10 +74,7 @@ class SocketClient(QObject):
         self.pc_socket.connect((cam_address, cam_port))
         self.pc_socket.settimeout(0.3)
 
-        try:
-            self.pc_socket.send(b"HELLO")  # 打洞/注册
-        except Exception:
-            pass
+
 
         self.running = True
         self.stop_signal.connect(self.stop)
@@ -269,6 +267,9 @@ class BLEWorker(QObject):
         self._last_rate_bps = 0.0  # 给 TXP 控制内部使用
 
         # TXP 控制
+        # —— 新增：EWMA 参数
+        self._ewma_rate_bps: Optional[float] = None
+        self._ewma_tau_sec: float = 2.0  # 平滑时间常数（可调，2~3s 比较稳）
         self._txp_enabled = False
         self._txp_value = 8             # 当前要发的功率值（协议如需无符号可自行调整）
         self._txp_min = -40
@@ -311,6 +312,10 @@ class BLEWorker(QObject):
             try:
                 self._loop.stop()
                 self._loop.close()
+                self._last_rate_bps = 0.0
+                self._pid.reset()
+                self._ewma_rate_bps = None  # <<< 新增
+
             except Exception:
                 pass
             self.disconnected.emit()
@@ -396,13 +401,23 @@ class BLEWorker(QObject):
                             rate_bps = kbps * 1000.0
                             self._last_rate_bps = rate_bps
 
+                            # —— EWMA 更新（时间常数 tau，自适应 dt）
+                            alpha = 1.0 - math.exp(-seconds / self._ewma_tau_sec)
+                            if self._ewma_rate_bps is None:
+                                self._ewma_rate_bps = rate_bps  # 首次样本直接赋值，避免 None
+                            else:
+                                self._ewma_rate_bps += alpha * (rate_bps - self._ewma_rate_bps)
+
+                            # —— 日志：只打印一次 rate
                             self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
 
-                            # —— TXP 控制（固定目标 800000 bps），仅在有数据时执行
+                            # —— TXP 控制（固定目标 800000 bps）：用 EWMA 做反馈
                             if self._txp_enabled:
                                 target = self._rate_target_bps
-                                err   = target - rate_bps
-                                delta = self._pid.step(err, seconds)   # 每秒一个小步进
+                                # 以 EWMA 作为“当前速率”，避免抖动
+                                meas_bps = self._ewma_rate_bps if self._ewma_rate_bps is not None else rate_bps
+                                err = target - meas_bps
+                                delta = self._pid.step(err, seconds)
                                 self._txp_value = int(round(self._txp_value + delta))
                                 if self._txp_value < self._txp_min:
                                     self._txp_value = self._txp_min
@@ -412,7 +427,8 @@ class BLEWorker(QObject):
                                 try:
                                     payload = bytes([0x07, self._txp_value & 0xFF])
                                     await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
-                                    self.log.emit(f"target={target/1000:.0f} kbps -> txp={self._txp_value}")
+                                    # 注意：不再重复打印 rate，只打印目标与功率
+                                    self.log.emit(f"target={target / 1000:.0f} kbps -> txp={self._txp_value}")
                                 except Exception as e:
                                     self.log.emit(f"[BLE][TXP][ERR] {e}")
 
@@ -767,7 +783,8 @@ class WifiCamHostGUI(QMainWindow):
         self.socket_thread.start()
         self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
         try:
-            self.client.send_command("0F")  # 可选：唤醒/握手
+            self.client.send_command("55 0F AA")
+
         except Exception:
             pass
 
