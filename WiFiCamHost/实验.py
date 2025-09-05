@@ -414,7 +414,7 @@ class BLEWorker(QObject):
                             # —— TXP 控制（固定目标 800000 bps）：用 EWMA 做反馈
                             if self._txp_enabled:
                                 target = self._rate_target_bps
-                                # 以 EWMA 作为“当前速率”，避免抖动
+                                # 以 EWMA d作为“当前速率”，避免抖动
                                 meas_bps = self._ewma_rate_bps if self._ewma_rate_bps is not None else rate_bps
                                 err = target - meas_bps
                                 delta = self._pid.step(err, seconds)
