@@ -35,18 +35,18 @@ warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 Determining if files stdatomic.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_b9458 && [1/2] Building C object CMakeFiles/cmTC_b9458.dir/HAVE_STDATOMIC_H.c.obj
-[2/2] Linking C executable cmTC_b9458
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_b9458.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_36033 && [1/2] Building C object CMakeFiles/cmTC_36033.dir/HAVE_STDATOMIC_H.c.obj
+[2/2] Linking C executable cmTC_36033
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_36033.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
 
 
 
 Determining if files fcntl.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_76332 && [1/2] Building C object CMakeFiles/cmTC_76332.dir/HAVE_FCNTL_H.c.obj
-[2/2] Linking C executable cmTC_76332
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_76332.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_efc9f && [1/2] Building C object CMakeFiles/cmTC_efc9f.dir/HAVE_FCNTL_H.c.obj
+[2/2] Linking C executable cmTC_efc9f
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_efc9f.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
 
 
 

@@ -15,6 +15,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
 import math
+from datetime import datetime
 
 # ====== 严格模式开关 ======
 STRICT_MODE = True
@@ -73,8 +74,6 @@ class SocketClient(QObject):
         self.pc_socket.bind(('0.0.0.0', self.local_port))
         self.pc_socket.connect((cam_address, cam_port))
         self.pc_socket.settimeout(0.3)
-
-
 
         self.running = True
         self.stop_signal.connect(self.stop)
@@ -235,12 +234,13 @@ class SimplePID:
             out = -self.out_limit
         return out
 
-# ================= BLE Worker（严格 + 吞吐打印 + TXP 控制） =================
+# ================= BLE Worker（严格 + 吞吐打印 + TXP 控制 + RSSI） =================
 class BLEWorker(QObject):
     log = pyqtSignal(str)
     frame = pyqtSignal(bytes)        # 完整 JPEG
     connected = pyqtSignal()
     disconnected = pyqtSignal()
+    rssi = pyqtSignal(int)           # RSSI 信号
 
     @property
     def is_connected(self):
@@ -267,15 +267,18 @@ class BLEWorker(QObject):
         self._last_rate_bps = 0.0  # 给 TXP 控制内部使用
 
         # TXP 控制
-        # —— 新增：EWMA 参数
         self._ewma_rate_bps: Optional[float] = None
-        self._ewma_tau_sec: float = 2.0  # 平滑时间常数（可调，2~3s 比较稳）
+        self._ewma_tau_sec: float = 2.0  # 平滑时间常数
         self._txp_enabled = False
-        self._txp_value = 8             # 当前要发的功率值（协议如需无符号可自行调整）
+        self._txp_value = 8
         self._txp_min = -40
         self._txp_max = 3
         self._rate_target_bps: float = 800_000.0  # 固定目标：800000 bps
-        self._pid = SimplePID(kp=9e-6, ki=0.0, kd=1e-7, i_limit=0.5, out_limit=3.0)  # 保守型参数
+        self._pid = SimplePID(kp=9e-6, ki=0.0, kd=1e-7, i_limit=0.5, out_limit=3.0)
+
+        # 记录最近 RSSI
+        self._last_rssi: Optional[int] = None
+        self._rssi_warned = False
 
     # --- 供 GUI 调用 ---
     @pyqtSlot(bool)
@@ -314,8 +317,7 @@ class BLEWorker(QObject):
                 self._loop.close()
                 self._last_rate_bps = 0.0
                 self._pid.reset()
-                self._ewma_rate_bps = None  # <<< 新增
-
+                self._ewma_rate_bps = None
             except Exception:
                 pass
             self.disconnected.emit()
@@ -390,7 +392,18 @@ class BLEWorker(QObject):
                         if (now - self._win_t0) >= self._PRINT_EVERY:
                             seconds = (now - self._win_t0)
 
-                            # 这一秒完全无数据：不打印、不更新速率、不做TXP；仅滚动窗口起点
+                            # --- 读取RSSI（连接态，优雅降级）
+                            # 连接后循环里
+                            try:
+                                if hasattr(client, "get_rssi"):
+                                    rssi = await client.get_rssi()  # macOS: 调用 CoreBluetooth readRSSI
+                                    if isinstance(rssi, int):
+                                        self.rssi.emit(rssi)  # 更新 UI
+                                        self.log.emit(f"[BLE][RSSI] {rssi} dBm")
+                            except Exception as e:
+                                self.log.emit(f"[BLE][RSSI][ERR] {e}")
+
+                            # 这一秒完全无数据：只滚动窗口起点
                             if self._bytes_in_window == 0 and self._frames_in_window == 0:
                                 self._win_t0 = now
                                 continue
@@ -401,20 +414,19 @@ class BLEWorker(QObject):
                             rate_bps = kbps * 1000.0
                             self._last_rate_bps = rate_bps
 
-                            # —— EWMA 更新（时间常数 tau，自适应 dt）
+                            # —— EWMA 更新
                             alpha = 1.0 - math.exp(-seconds / self._ewma_tau_sec)
                             if self._ewma_rate_bps is None:
-                                self._ewma_rate_bps = rate_bps  # 首次样本直接赋值，避免 None
+                                self._ewma_rate_bps = rate_bps
                             else:
                                 self._ewma_rate_bps += alpha * (rate_bps - self._ewma_rate_bps)
 
-                            # —— 日志：只打印一次 rate
+                            # —— 日志：吞吐打印
                             self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
 
                             # —— TXP 控制（固定目标 800000 bps）：用 EWMA 做反馈
                             if self._txp_enabled:
                                 target = self._rate_target_bps
-                                # 以 EWMA d作为“当前速率”，避免抖动
                                 meas_bps = self._ewma_rate_bps if self._ewma_rate_bps is not None else rate_bps
                                 err = target - meas_bps
                                 delta = self._pid.step(err, seconds)
@@ -427,7 +439,6 @@ class BLEWorker(QObject):
                                 try:
                                     payload = bytes([0x07, self._txp_value & 0xFF])
                                     await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
-                                    # 注意：不再重复打印 rate，只打印目标与功率
                                     self.log.emit(f"target={target / 1000:.0f} kbps -> txp={self._txp_value}")
                                 except Exception as e:
                                     self.log.emit(f"[BLE][TXP][ERR] {e}")
@@ -459,7 +470,7 @@ class BLEWorker(QObject):
                     self._frame_buf = bytearray()
                     self._write_pos = 0
 
-                    # 清空统计和 PID（目标保持 800000 bps）
+                    # 清空统计和 PID
                     self._bytes_in_window = 0
                     self._frames_in_window = 0
                     self._win_t0 = 0.0
@@ -488,7 +499,13 @@ class BLEWorker(QObject):
             uuids = (ad.service_uuids or [])
             return any((u or "").lower() == SERVICE_UUID.lower() for u in uuids)
         dev = await BleakScanner.find_device_by_filter(_filter, timeout=timeout)
-        return dev.address if dev else None
+        if dev:
+            try:
+                self.log.emit(f"[BLE][SCAN] found {dev.address} RSSI={getattr(dev, 'rssi', 'NA')} dBm")
+            except Exception:
+                pass
+            return dev.address
+        return None
 
     # ---- 组帧：严格只用 IMG_INFO 长度；到点后校验 JPEG 头尾 ----
     def _parse_img_info_length(self, payload: bytes) -> int:
@@ -513,9 +530,7 @@ class BLEWorker(QObject):
 
     def _tx_handler(self, _sender, data: bytearray):
         chunk = bytes(data)
-
-        # 统计字节数（不区分是否成功组帧）
-        self._bytes_in_window += len(chunk)
+        self._bytes_in_window += len(chunk)  # 统计字节数
 
         if self._frame_expected > 0:
             view = memoryview(chunk)
@@ -529,21 +544,16 @@ class BLEWorker(QObject):
 
                 if self._write_pos >= self._frame_expected:
                     frame_bytes = bytes(self._frame_buf[:self._write_pos])
-                    if STRICT_MODE and not _has_jpeg_markers(frame_bytes):
-                        # self.log.emit("[BLE] Dropped frame: invalid JPEG markers")
-                        pass
-                    else:
+                    if not (STRICT_MODE and not _has_jpeg_markers(frame_bytes)):
                         self._frames_in_window += 1
                         self.frame.emit(frame_bytes)
-
-                    # 严格模式：到点即复位
+                    # 复位
                     self._frame_expected = 0
                     self._frame_buf = bytearray()
                     self._write_pos = 0
                     break
         else:
-            # 严格：没有 IMG_INFO 就忽略，不做 EOI 兜底
-            return
+            return  # 严格：没有 IMG_INFO 就忽略
 
 # ================= GUI（紧凑自适应） =================
 class WifiCamHostGUI(QMainWindow):
@@ -569,8 +579,47 @@ class WifiCamHostGUI(QMainWindow):
         # 解析器
         self.camera = ArducamMegaCameraDataProcess()
 
+        # 日志记录
+        self._is_logging = False
+        self._log_fp: Optional[open] = None
+        self._log_path: Optional[str] = None
+
         self._build_ui()
         self._start_ble_auto()
+
+        # --- 底部右侧 Logo（最右下角） ---
+        self._setup_logo_in_statusbar()
+
+    # ---- Logo ----
+    def _setup_logo_in_statusbar(self):
+        self._logo_label = QLabel()
+        self._logo_label.setScaledContents(True)
+        self._logo_label.setFixedHeight(28)  # 状态栏高度
+        pm = self._load_logo_pixmap()
+        if not pm.isNull():
+            # 维持比例：按设定高度计算宽度
+            w = int(pm.width() * (28 / max(1, pm.height())))
+            self._logo_label.setFixedWidth(max(28, w))
+            self._logo_label.setPixmap(pm)
+        self.statusBar().addPermanentWidget(self._logo_label, 0)
+
+    def _load_logo_pixmap(self) -> QPixmap:
+        # 优先从桌面找
+        desktop = os.path.expanduser("~/Desktop")
+        candidates = [
+            os.path.join(desktop, "DARE LAB Logo.jpg"),
+            os.path.join(desktop, "DARE_LAB_Logo.jpg"),
+            os.path.join(desktop, "DARE.jpg"),
+            os.path.join(desktop, "logo.jpg"),
+            # 会话环境里的备选（你上传的）
+            "/mnt/data/DARE LAB Logo.jpg",
+        ]
+        for p in candidates:
+            if os.path.exists(p):
+                pm = QPixmap(p)
+                if not pm.isNull():
+                    return pm
+        return QPixmap()  # 空
 
     def _build_ui(self):
         main = QWidget()
@@ -650,10 +699,15 @@ class WifiCamHostGUI(QMainWindow):
         btn_send = QPushButton("Send")
         btn_send.clicked.connect(self._on_ble_send_cmd)
 
+        # RSSI 标签
+        self.lbl_rssi = QLabel("RSSI: — dBm")
+        self.lbl_rssi.setAlignment(Qt.AlignLeft)
+
         blyt.addWidget(self.btn_ble_connect, 0, 0, 1, 2)
         blyt.addWidget(self.btn_txp,         1, 0, 1, 2)
         blyt.addWidget(self.ble_cmd_edit,    2, 0, 1, 1)
         blyt.addWidget(btn_send,             2, 1, 1, 1)
+        blyt.addWidget(self.lbl_rssi,        3, 0, 1, 2)
 
         rlyt.addWidget(ble_box)
 
@@ -668,16 +722,30 @@ class WifiCamHostGUI(QMainWindow):
             "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
             "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
             "TXP control：固定目标 800000 bps，每秒发送 0x07 <desired_txp>\n"
+            "RSSI：连接后每秒读取一次并显示在右侧。\n"
+            "Logging：点击 Start/Stop 将日志保存到桌面。\n"
         )
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(180)
 
+        # 3 个按钮：Start / Stop / Clear（在 Log 框下面）
+        btn_row = QHBoxLayout()
+        self.btn_log_start = QPushButton("Start Logging")
+        self.btn_log_stop  = QPushButton("Stop Logging")
+        self.btn_log_stop.setEnabled(False)  # 初始不可用
         btn_clear = QPushButton("Clear Log")
-        btn_clear.setFixedHeight(28)
+
+        self.btn_log_start.clicked.connect(self._on_log_start)
+        self.btn_log_stop.clicked.connect(self._on_log_stop)
         btn_clear.clicked.connect(lambda: self.log_text.clear())
 
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_log_start)
+        btn_row.addWidget(self.btn_log_stop)
+        btn_row.addWidget(btn_clear)
+
         lbox.addWidget(self.log_text)
-        lbox.addWidget(btn_clear)
+        lbox.addLayout(btn_row)
 
         rlyt.addWidget(log_box)
         rlyt.addStretch(1)
@@ -687,6 +755,41 @@ class WifiCamHostGUI(QMainWindow):
         splitter.setStretchFactor(1, 2)  # 右侧次之
 
         self.setCentralWidget(main)
+
+    # ---------- 日志到桌面 ----------
+    def _desktop_path(self) -> str:
+        return os.path.expanduser("~/Desktop")
+
+    def _on_log_start(self):
+        try:
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            name = f"WiFiBLE_Log_{ts}.txt"
+            path = os.path.join(self._desktop_path(), name)
+            self._log_fp = open(path, "w", encoding="utf-8")
+            self._log_path = path
+            self._is_logging = True
+            self.btn_log_start.setEnabled(False)
+            self.btn_log_stop.setEnabled(True)
+            self._log(f"[LOG] Start recording -> {path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Log Error", f"Failed to start logging: {e}")
+
+    def _on_log_stop(self):
+        if self._is_logging:
+            try:
+                self._log("[LOG] Stop recording.")
+                if self._log_fp:
+                    self._log_fp.flush()
+                    self._log_fp.close()
+            except Exception:
+                pass
+            finally:
+                self._is_logging = False
+                self._log_fp = None
+                self.btn_log_start.setEnabled(True)
+                self.btn_log_stop.setEnabled(False)
+                if self._log_path:
+                    QMessageBox.information(self, "Log saved", f"Saved to:\n{self._log_path}")
 
     # ---------- BLE 启动 ----------
     def _start_ble_auto(self):
@@ -701,11 +804,21 @@ class WifiCamHostGUI(QMainWindow):
         self.ble_worker.frame.connect(self._on_ble_frame)
         self.ble_worker.connected.connect(self._on_ble_connected)
         self.ble_worker.disconnected.connect(self._on_ble_disconnected)
+        self.ble_worker.rssi.connect(lambda v: self.lbl_rssi.setText(f"RSSI: {v} dBm"))
         self.ble_thread.start()
 
     # ================= 事件 =================
     def _log(self, s: str):
+        # 先写 GUI
         self.log_text.appendPlainText(s)
+        # 若开启文件日志，写入带时间戳行
+        if self._is_logging and self._log_fp:
+            try:
+                t = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self._log_fp.write(f"[{t}] {s}\n")
+                self._log_fp.flush()
+            except Exception:
+                pass
 
     def _on_ble_connect_clicked(self):
         if self.ble_worker and not self.ble_worker.is_connected:
@@ -713,7 +826,6 @@ class WifiCamHostGUI(QMainWindow):
             self.ble_worker.poke()
 
     def _on_txp_toggled(self, checked: bool):
-        # 更新按钮文案
         self.btn_txp.setText("TXP control ON" if checked else "TXP control OFF")
         if self.ble_worker:
             self.ble_worker.set_txp_control_enabled(checked)
@@ -735,28 +847,25 @@ class WifiCamHostGUI(QMainWindow):
         self._log("[BLE] Connected.")
         self.btn_ble_connect.setText("Connected")
         self.btn_ble_connect.setEnabled(False)
-
-        # 连接后默认开启 TXP 控制
         self.btn_txp.setEnabled(True)
-        self.btn_txp.setChecked(True)   # 触发 _on_txp_toggled
+        self.btn_txp.setChecked(True)
 
     def _on_ble_disconnected(self):
         self._log("[BLE] Disconnected.")
         self.btn_ble_connect.setText("BLE Connect")
         self.btn_ble_connect.setEnabled(True)
-
-        # 断开则关闭并禁用 TXP 控制
         self.btn_txp.blockSignals(True)
         self.btn_txp.setChecked(False)
         self.btn_txp.setText("TXP control OFF")
         self.btn_txp.setEnabled(False)
         self.btn_txp.blockSignals(False)
+        self.lbl_rssi.setText("RSSI: — dBm")
 
     def _on_ble_frame(self, jpeg_bytes: bytes):
         try:
             pm = QPixmap()
             if pm.loadFromData(jpeg_bytes):
-                self.video_label.setPixmap(pm)  # 自适应等比
+                self.video_label.setPixmap(pm)
             else:
                 with open("img.jpg", "wb") as f:
                     f.write(jpeg_bytes)
@@ -784,7 +893,6 @@ class WifiCamHostGUI(QMainWindow):
         self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
         try:
             self.client.send_command("55 0F AA")
-
         except Exception:
             pass
 
@@ -849,6 +957,12 @@ class WifiCamHostGUI(QMainWindow):
         return bytes(out)
 
     def closeEvent(self, event):
+        # 停止文件日志
+        try:
+            if self._is_logging:
+                self._on_log_stop()
+        except Exception:
+            pass
         # UDP
         try:
             if self.client:

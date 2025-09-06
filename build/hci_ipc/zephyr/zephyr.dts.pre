@@ -751,5 +751,23 @@ arduino_spi: &spi0 {
  };
 };
 # 173 "/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf7002dk_nrf5340_cpunet.dts" 2
+
+/ {
+    nrf_radio_fem: nrf21540_fem {
+        compatible = "nordic,nrf21540-fem";
+        tx-en-gpios = <&gpio0 5 (0 << 0)>;
+        rx-en-gpios = <&gpio0 6 (0 << 0)>;
+        pdn-gpios = <&gpio0 7 (0 << 0)>;
+        mode-gpios = <&gpio0 25 (0 << 0)>;
+        supply-voltage-mv = <3000>;
+
+
+
+
+
+    };
+};
+# 0 "<command-line>" 2
+# 1 "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.overlay" 1
 # 0 "<command-line>" 2
 # 1 "/opt/nordic/ncs/v2.7.0/zephyr/misc/empty_file.c"
