@@ -195,7 +195,15 @@ static void connected(struct bt_conn *conn, uint8_t err)
     if (err) {
         LOG_ERR("PHY(2M) request failed: %d", err);
     }
+	set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                       default_conn_handle, 20);
+              
 
+                int8_t txp_get = 0;
+                get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                   default_conn_handle, &txp_get);
+                
+                LOG_INF("Inital TXP = %d\n", txp_get);
 	schedule_internal_command(APP_BT_INT_SCHEDULE_CONNECTED_CB);
 }
 
@@ -382,24 +390,28 @@ static void app_bt_thread_func(void)
             }
 
             case ITS_RX_CMD_WIFIONOFF: {
-                /* 期望 payload: 0x00=shutdown, 0x01=power on */
-                if (app_cmd.its_rx_event.len < 1) {
-                    LOG_WRN("ITS_RX_CMD_WIFI: missing param");
-                    break;
-                }
-                uint8_t v = app_cmd.its_rx_event.data[0];
+					if (app_cmd.its_rx_event.len < 1) {
+						LOG_WRN("ITS_RX_CMD_WIFIONOFF: missing param");
+						break;
+					}
+					uint8_t v = app_cmd.its_rx_event.data[0];
 
-                if (v == 0x00) {
-                    printk("Wi-Fi: shutdown\n");
-                    /* 如果后续要真的关 Wi-Fi，可以在此处调用 nRF7002 的停电或 net_mgmt 操作 */
-                } else if (v == 0x01) {
-                    printk("Wi-Fi: power on\n");
-                    /* 同上，填入你的上电/初始化流程 */
-                } else {
-                    LOG_WRN("Wi-Fi: unknown param 0x%02X", v);
-                }
-                break;
-            }
+					if (v == 0x01) {
+						LOG_INF("Wi-Fi: power on via wifi_cli_do_up()");
+						int r = wifi_cli_do_up();
+						if (r) { LOG_ERR("wifi_cli_do_up() failed: %d", r); }
+					} else if (v == 0x00) {
+						LOG_INF("Wi-Fi: shutdown requested");
+						client_state_socket.req_stream_stop = 1;//inactive wifi
+						LOG_INF("Wi-Fi: shutdown via wifi_cli_do_shutdown()");
+						
+						int r = wifi_cli_do_shutdown();          // ★再关机
+						if (r) { LOG_ERR("wifi_cli_do_shutdown() failed: %d", r); }
+					} else {
+						LOG_WRN("Wi-Fi: unknown param 0x%02X", v);
+					}
+					break;
+				}
 
 		case ITS_RX_CMD_WIFIACTIVE: { 
  		uint8_t x = app_cmd.its_rx_event.data[0];
@@ -487,12 +499,33 @@ int app_bt_init(const struct app_bt_cb *callbacks)
 		LOG_ERR("Failed to initialize Image Transfer Service (err: %d)", err);
 		return 0;
 	}
+				/* 扫描功率：handle 固定用 0 */
+		set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_SCAN, 0, 20);
+
+		int8_t scan_txp = 0;
+		get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_SCAN, 0, &scan_txp);
+		LOG_INF("SCAN TXP = %d dBm", scan_txp);
+			// 广播句柄（legacy/默认广告集为 0）
+		static const uint16_t adv_handle = 0;
+
+		set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_ADV, adv_handle, 20);
+
+		int8_t adv_txp;
+		get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_ADV, adv_handle, &adv_txp);
+		LOG_INF("ADV TXP = %d dBm\n", adv_txp);
+
 
 	err = bt_le_adv_start(BT_LE_ADV_CONN, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 	if (err) {
 		LOG_ERR("Advertising failed to start (err %d)", err);
 		return err;
 	}
+	err = wifi_cli_init();
+    if (err) {
+        LOG_ERR("wifi_cli_init() failed: %d", err);
+        return err;
+    }
+    LOG_INF("wifi_cli_init OK");
 
     return 0;
 }

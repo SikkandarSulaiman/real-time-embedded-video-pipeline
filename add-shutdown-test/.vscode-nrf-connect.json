@@ -1,0 +1,17 @@
+{
+  "toolchainPath": "/opt/nordic/ncs/toolchains/f8037e9b83",
+  "sdkPath": "/opt/nordic/ncs/v2.7.0",
+  "board": "nrf7002dk/nrf5340/cpuapp",
+  "boardDir": "/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk",
+  "boardDirs": [
+    "/opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk"
+  ],
+  "optimizations": "size",
+  "cmakeArgs": [],
+  "confFiles": [],
+  "buildDirectory": "add-shutdown-test",
+  "kconfigFragments": [],
+  "snippets": [],
+  "dtcOverlays": [],
+  "extraDtcOverlays": []
+}
