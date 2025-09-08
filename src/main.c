@@ -19,6 +19,7 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 #include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/atomic.h>   /* 调试计数用 */
 // #include <zephyr/drivers/video.h>
 // #include <zephyr/drivers/video/arducam_mega.h>
@@ -26,6 +27,14 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 #include "app_bluetooth.h"
 #include "socket_util.h"
 #include "oldfixed_image.h"
+
+/* to receive CMOS image */
+#include "image_capture.h"
+/* create a message queue and register it to image capture thread */
+K_MSGQ_DEFINE(img_chunk_tx_q, sizeof(img_tx_command_t), 8, 4);
+/* debug probe pins */
+const struct gpio_dt_spec p01 = GPIO_DT_SPEC_GET(DT_ALIAS(p01), gpios);
+const struct gpio_dt_spec p02 = GPIO_DT_SPEC_GET(DT_ALIAS(p02), gpios);
 
 /**********External Resources START**************/
 extern struct sockaddr_in pc_addr;
@@ -579,6 +588,7 @@ if (client_state_ble.stream_active && s_ble_frame_open) {
 /* ========== main ========= */
 int main(void)
 {
+    int err;
     int ret;
 
 #if defined(CLOCK_FEATURE_HFCLK_DIVIDE_PRESENT) || NRF_CLOCK_HAS_HFCLK192M
@@ -596,6 +606,10 @@ int main(void)
 
     net_util_set_callback(socket_rx_callback);
     k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
+
+    img_tx_command_t img_tx_cmd;
+    register_img_tx_client(&img_chunk_tx_q);
+    start_image_transfer();
 
     while (1) {
         struct app_command_t new_command;
@@ -639,8 +653,37 @@ int main(void)
             }
         }
 
-        video_preview();
+        // video_preview();
         // k_sleep(K_USEC(100)); // 需要时可打开降低占用
+
+		if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
+			err = 0;
+			if (img_tx_cmd.data) {
+				if (img_tx_cmd.cmdtype == IMG_TX_CMD_HEADER) {
+					LOG_INF("Sending picture header: %d bytes", img_tx_cmd.frame_size);
+					gpio_pin_toggle_dt(&p01);
+					// k_sleep(K_MSEC(1));
+					// err = app_bt_send_picture_header(img_tx_cmd.frame_size);
+					// err = tcp_client_send_header(img_tx_cmd.frame_size);
+					gpio_pin_toggle_dt(&p01);
+					if (err < 0) {
+						LOG_ERR("Failed to send picture header");
+					}
+				} else if (img_tx_cmd.cmdtype == IMG_TX_CMD_DATA) {
+					LOG_INF("Sending data chunk %d, size %d bytes", img_tx_cmd.chunk_num, img_tx_cmd.len);
+					gpio_pin_toggle_dt(&p01);
+					// k_sleep(K_MSEC(1));
+					// err = app_bt_send_picture_data(img_tx_cmd.data, img_tx_cmd.len);
+					// err = tcp_client_send(img_tx_cmd.data, img_tx_cmd.len);
+					gpio_pin_toggle_dt(&p01);
+					if (err < 0) {
+						LOG_ERR("Failed to send picture data");
+					}
+				}
+				k_sem_give(img_tx_cmd.tx_complete_sem);
+			}
+		}
+
     }
     return 0;
 }
