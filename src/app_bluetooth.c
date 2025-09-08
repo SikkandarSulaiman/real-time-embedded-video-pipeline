@@ -11,6 +11,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>     // sys_cpu_to_le16()
 #include <zephyr/bluetooth/conn.h>    // bt_conn_get_handle()
+#include "wifi_cli.h"
 #define LOG_MODULE_NAME app_bluetooth
 LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 

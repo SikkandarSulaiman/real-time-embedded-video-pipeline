@@ -26,7 +26,7 @@ extern int wifi_station_mode_ready(void);
  * 默认改为 STA（你可切回 AP：把 WIFI_CLI_FIXED_MODE_STA 设为 0）
  */
 #ifndef WIFI_CLI_FIXED_MODE_STA
-#define WIFI_CLI_FIXED_MODE_STA  1    /* 0=AP, 1=STA */
+#define WIFI_CLI_FIXED_MODE_STA  0    /* 0=AP, 1=STA */
 #endif
 
 #define WIFI_CLI_MODE_AP   0
