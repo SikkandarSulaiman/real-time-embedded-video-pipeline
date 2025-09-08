@@ -121,8 +121,8 @@ CMAKE_CXX_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
 //Flags used by the CXX compiler during RELWITHDEBINFO builds.
 CMAKE_CXX_FLAGS_RELWITHDEBINFO:STRING=-O2 -g -DNDEBUG
 
-//Path to a program.
-CMAKE_C_COMPILER:FILEPATH=/opt/nordic/ncs/toolchains/f8037e9b83/opt/zephyr-sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc
+//C compiler
+CMAKE_C_COMPILER:STRING=/opt/nordic/ncs/toolchains/f8037e9b83/opt/zephyr-sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc
 
 //A wrapper around 'ar' adding the appropriate '--plugin' option
 // for the GCC compiler
@@ -471,8 +471,11 @@ ZephyrBuildConfiguration_DIR:PATH=/opt/nordic/ncs/v2.7.0/nrf/share/zephyrbuild-p
 //The directory containing a CMake configuration file for Zephyr.
 Zephyr_DIR:PATH=/opt/nordic/ncs/v2.7.0/zephyr/share/zephyr-package/cmake
 
-//No help, variable specified on the command line.
-hci_ipc_EXTRA_CONF_FILE:UNINITIALIZED=/opt/nordic/ncs/v2.7.0/nrf/subsys/partition_manager/partition_manager_enabled.conf;/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.conf
+//Extra config fragments for hci_ipc child image
+hci_ipc_EXTRA_CONF_FILE:STRING=/opt/nordic/ncs/v2.7.0/nrf/subsys/partition_manager/partition_manager_enabled.conf;/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.conf
+
+//Extra config fragments for hci_ipc child image
+hci_ipc_EXTRA_DTC_OVERLAY_FILE:STRING=;/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.overlay
 
 //Value Computed by CMake
 metal_BINARY_DIR:STATIC=/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/modules/libmetal/libmetal
@@ -553,6 +556,8 @@ CMAKE_CXX_FLAGS_MINSIZEREL-ADVANCED:INTERNAL=1
 CMAKE_CXX_FLAGS_RELEASE-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_CXX_FLAGS_RELWITHDEBINFO
 CMAKE_CXX_FLAGS_RELWITHDEBINFO-ADVANCED:INTERNAL=1
+//ADVANCED property for variable: CMAKE_C_COMPILER
+CMAKE_C_COMPILER-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_C_COMPILER_AR
 CMAKE_C_COMPILER_AR-ADVANCED:INTERNAL=1
 //ADVANCED property for variable: CMAKE_C_COMPILER_RANLIB

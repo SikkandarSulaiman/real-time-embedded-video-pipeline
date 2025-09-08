@@ -25,4 +25,5 @@ empty_file.o: /opt/nordic/ncs/v2.7.0/zephyr/misc/empty_file.c \
  /opt/nordic/ncs/v2.7.0/zephyr/dts/common/freq.h \
  /opt/nordic/ncs/v2.7.0/zephyr/samples/bluetooth/hci_ipc/dts/arm/nordic/override.dtsi \
  /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf7002dk_nrf5340_cpunet-pinctrl.dtsi \
- /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf5340_shared_sram_planning_conf.dts
+ /opt/nordic/ncs/v2.7.0/nrf/boards/nordic/nrf7002dk/nrf5340_shared_sram_planning_conf.dts \
+ /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/child_image/hci_ipc.overlay

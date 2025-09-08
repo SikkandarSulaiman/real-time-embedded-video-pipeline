@@ -5,6 +5,9 @@
         "big_jpeg.h": "c",
         "kernel.h": "c",
         "app_bluetooth.h": "c",
-        "socket_util.h": "c"
-    }
+        "wifi_cli.h": "c"
+    },
+    "nrf-connect.applications": [
+        "${workspaceFolder}"
+    ]
 }

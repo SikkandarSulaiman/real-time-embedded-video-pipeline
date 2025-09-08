@@ -178,18 +178,7 @@
 				interrupts = < 0x9 0x1 >;
 				max-frequency = < 0x7a1200 >;
 				easydma-maxcnt-bits = < 0x10 >;
-				status = "okay";
-				clock-frequency = < 0x7a1200 >;
-				pinctrl-0 = < &spi1_default >;
-				pinctrl-1 = < &spi1_sleep >;
-				pinctrl-names = "default", "sleep";
-				cs-gpios = < &gpio1 0xc 0x1 >;
-				spidev@0 {
-					compatible = "zephyr,spidev";
-					reg = < 0x0 >;
-					spi-max-frequency = < 0x7a1200 >;
-					status = "okay";
-				};
+				status = "disabled";
 			};
 			uart1: arduino_serial: uart@9000 {
 				compatible = "nordic,nrf-uarte";
@@ -290,7 +279,7 @@
 				interrupts = < 0xe 0x1 >;
 				status = "okay";
 				#io-channel-cells = < 0x1 >;
-				phandle = < 0x1a >;
+				phandle = < 0x18 >;
 			};
 			timer0: timer@f000 {
 				compatible = "nordic,nrf-timer";
@@ -309,7 +298,7 @@
 				max-bit-width = < 0x20 >;
 				interrupts = < 0x10 0x1 >;
 				prescaler = < 0x0 >;
-				phandle = < 0x16 >;
+				phandle = < 0x13 >;
 			};
 			timer2: timer@11000 {
 				compatible = "nordic,nrf-timer";
@@ -407,7 +396,7 @@
 				pinctrl-0 = < &pwm0_default >;
 				pinctrl-1 = < &pwm0_sleep >;
 				pinctrl-names = "default", "sleep";
-				phandle = < 0x19 >;
+				phandle = < 0x17 >;
 			};
 			pwm1: pwm@22000 {
 				compatible = "nordic,nrf-pwm";
@@ -452,7 +441,7 @@
 				interrupts = < 0x2a 0x1 >;
 				#mbox-cells = < 0x1 >;
 				status = "okay";
-				phandle = < 0x18 >;
+				phandle = < 0x15 >;
 			};
 			qspi: qspi@2b000 {
 				compatible = "nordic,nrf-qspi";
@@ -581,7 +570,7 @@
 				status = "okay";
 				port = < 0x0 >;
 				gpiote-instance = < &gpiote >;
-				phandle = < 0xd >;
+				phandle = < 0xa >;
 			};
 			gpio1: gpio@842800 {
 				compatible = "nordic,nrf-gpio";
@@ -592,7 +581,12 @@
 				status = "okay";
 				port = < 0x1 >;
 				gpiote-instance = < &gpiote >;
-				phandle = < 0x8 >;
+				phandle = < 0x16 >;
+				p1_10_hog: p1_10_hog {
+					gpio-hog;
+					gpios = < 0xa 0x0 >;
+					output-high;
+				};
 			};
 			ieee802154: ieee802154 {
 				compatible = "nordic,nrf-ieee802154";
@@ -611,7 +605,7 @@
 			interrupts = < 0xd 0x5 >;
 			status = "okay";
 			instance = < 0x0 >;
-			phandle = < 0x15 >;
+			phandle = < 0x12 >;
 		};
 		gpiote1: gpiote@4002f000 {
 			compatible = "nordic,nrf-gpiote";
@@ -661,33 +655,33 @@
 			};
 		};
 		pwm0_default: pwm0_default {
-			phandle = < 0x11 >;
+			phandle = < 0xe >;
 			group1 {
 				psels = < 0x2c0026 >;
 			};
 		};
 		pwm0_sleep: pwm0_sleep {
-			phandle = < 0x12 >;
+			phandle = < 0xf >;
 			group1 {
 				psels = < 0x2c0026 >;
 				low-power-enable;
 			};
 		};
 		qspi_default: qspi_default {
-			phandle = < 0x13 >;
+			phandle = < 0x10 >;
 			group1 {
 				psels = < 0x3a0011 >, < 0x3e000d >, < 0x40000e >, < 0x42000f >, < 0x440010 >, < 0x3c0012 >;
 			};
 		};
 		qspi_sleep: qspi_sleep {
-			phandle = < 0x14 >;
+			phandle = < 0x11 >;
 			group1 {
 				psels = < 0x3a0011 >, < 0x3e000d >, < 0x40000e >, < 0x42000f >, < 0x440010 >, < 0x3c0012 >;
 				low-power-enable;
 			};
 		};
 		uart1_default: uart1_default {
-			phandle = < 0x9 >;
+			phandle = < 0x6 >;
 			group1 {
 				psels = < 0x21 >;
 			};
@@ -697,33 +691,33 @@
 			};
 		};
 		uart1_sleep: uart1_sleep {
-			phandle = < 0xa >;
+			phandle = < 0x7 >;
 			group1 {
 				psels = < 0x21 >, < 0x20020 >;
 				low-power-enable;
 			};
 		};
 		spi3_default: spi3_default {
-			phandle = < 0xf >;
+			phandle = < 0xc >;
 			group1 {
 				psels = < 0x8002f >, < 0xc002e >, < 0xa002d >;
 			};
 		};
 		spi3_sleep: spi3_sleep {
-			phandle = < 0x10 >;
+			phandle = < 0xd >;
 			group1 {
 				psels = < 0x8002f >, < 0xc002e >, < 0xa002d >;
 				low-power-enable;
 			};
 		};
 		spi4_default: spi4_default {
-			phandle = < 0xb >;
+			phandle = < 0x8 >;
 			group1 {
 				psels = < 0x80008 >, < 0xc000a >, < 0xa0009 >;
 			};
 		};
 		spi4_sleep: spi4_sleep {
-			phandle = < 0xc >;
+			phandle = < 0x9 >;
 			group1 {
 				psels = < 0x80008 >, < 0xc000a >, < 0xa0009 >;
 				low-power-enable;
@@ -737,19 +731,6 @@
 		spi2_sleep: spi2_sleep {
 			group1 {
 				psels = < 0x8002f >, < 0xc002e >, < 0xa002d >;
-				low-power-enable;
-			};
-		};
-		spi1_default: spi1_default {
-			phandle = < 0x6 >;
-			group1 {
-				psels = < 0x8002f >, < 0xa002d >, < 0xc002e >;
-			};
-		};
-		spi1_sleep: spi1_sleep {
-			phandle = < 0x7 >;
-			group1 {
-				psels = < 0x8002f >, < 0xa002d >, < 0xc002e >;
 				low-power-enable;
 			};
 		};
@@ -829,7 +810,7 @@
 		gpio-map-mask = < 0xffffffff 0xffffffc0 >;
 		gpio-map-pass-thru = < 0x0 0x3f >;
 		gpio-map = < 0x0 0x0 &gpio0 0x4 0x0 >, < 0x1 0x0 &gpio0 0x5 0x0 >, < 0x2 0x0 &gpio0 0x6 0x0 >, < 0x3 0x0 &gpio0 0x7 0x0 >, < 0x4 0x0 &gpio0 0x19 0x0 >, < 0x5 0x0 &gpio0 0x1a 0x0 >, < 0x6 0x0 &gpio1 0x0 0x0 >, < 0x7 0x0 &gpio1 0x1 0x0 >, < 0x8 0x0 &gpio1 0x4 0x0 >, < 0x9 0x0 &gpio1 0x5 0x0 >, < 0xa 0x0 &gpio1 0x6 0x0 >, < 0xb 0x0 &gpio1 0x7 0x0 >, < 0xc 0x0 &gpio1 0x8 0x0 >, < 0xd 0x0 &gpio1 0x9 0x0 >, < 0xe 0x0 &gpio1 0xa 0x0 >, < 0xf 0x0 &gpio1 0xb 0x0 >, < 0x10 0x0 &gpio1 0xc 0x0 >, < 0x11 0x0 &gpio1 0xd 0x0 >, < 0x12 0x0 &gpio1 0xe 0x0 >, < 0x13 0x0 &gpio1 0xf 0x0 >, < 0x14 0x0 &gpio1 0x2 0x0 >, < 0x15 0x0 &gpio1 0x3 0x0 >;
-		phandle = < 0xe >;
+		phandle = < 0xb >;
 	};
 	arduino_adc: analog-connector {
 		compatible = "arduino,uno-adc";
@@ -841,6 +822,9 @@
 		status = "okay";
 		uart {
 			gpios = < &gpio1 0x1 0x0 >, < &gpio1 0x0 0x0 >, < &gpio1 0x5 0x0 >, < &gpio1 0x4 0x0 >;
+		};
+		nrf21540-gpio-if {
+			gpios = < &gpio0 0x5 0x0 >, < &gpio0 0x6 0x0 >, < &gpio0 0x7 0x0 >, < &gpio0 0x19 0x0 >;
 		};
 	};
 	nrf_radio_coex: nrf7002-coex {
@@ -871,7 +855,7 @@
 		};
 		sram0_shared: memory@20070000 {
 			reg = < 0x20070000 0x10000 >;
-			phandle = < 0x17 >;
+			phandle = < 0x14 >;
 		};
 	};
 	nrf70_tx_power_ceiling: nrf70_tx_power_ceiling_node {
