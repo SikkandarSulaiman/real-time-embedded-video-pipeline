@@ -7,6 +7,7 @@
 typedef enum {
     IMG_TX_CMD_HEADER = 0,
     IMG_TX_CMD_DATA,
+    IMG_TX_CMD_FOOTER,
 } img_tx_cmdtype_t;
 
 typedef struct {

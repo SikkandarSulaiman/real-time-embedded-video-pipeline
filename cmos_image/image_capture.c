@@ -207,6 +207,13 @@ static void img_capture_main(void) {
                 break;
 
             case CAM_RESET_IMAGE:
+                singleton_tx_cmd.cmdtype = IMG_TX_CMD_FOOTER;
+                if (num_tx_clients > 0) {
+                    for (uint8_t i = 0; i < num_tx_clients; i++) {
+                        singleton_tx_cmd.tx_complete_sem = &tx_clients[i].img_tx_complete_sem;
+                        k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+                    }
+                }
                 app_cam_reset_handle(&h_cam_image);
                 PUT_CMD_SELF(CAM_START_NEW_IMAGE);
                 header_sent = 0U;
