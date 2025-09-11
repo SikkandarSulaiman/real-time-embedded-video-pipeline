@@ -195,7 +195,7 @@ static void img_capture_main(void) {
                 gpio_pin_toggle_dt(&p02);
                 LOG_DBG("Rxd chunk: %d, size: %d bytes", chunk_count, cam_img_data[(chunk_count) & 1].len);
                 if (h_cam_image.xfer_state != CAM_IMG_STATE_PROGRESS) {
-                    LOG_INF("Image transfer complete, total chunks: %d", chunk_count);
+                    LOG_DBG("Image transfer complete, total chunks: %d", chunk_count);
                     if (header_sent) {
                         send_image_data_to_tx_client(chunk_count);
                         PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
@@ -267,4 +267,4 @@ static void img_capture_main(void) {
 #endif
 }
 
-K_THREAD_DEFINE(img_capture_thread, 512, img_capture_main, NULL, NULL, NULL, 0, 0, 0);
+K_THREAD_DEFINE(img_capture_thread, 1024, img_capture_main, NULL, NULL, NULL, 0, 0, 0);

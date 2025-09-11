@@ -45,10 +45,13 @@ int tcp_server_listen_fd;
 int tcp_server_socket;
 struct sockaddr_in cam_addr;
 bool socket_connected=false;
-
 char pc_addr_str[32];
 struct sockaddr_in pc_addr;
 socklen_t pc_addr_len=sizeof(pc_addr);
+
+// Throughput tracking variables
+static uint32_t total_bytes_sent = 0;
+static int last_print_time = 0;
 
 /* Define the semaphore wifi_net_ready */
 struct k_sem wifi_net_ready;
@@ -115,7 +118,16 @@ static void button_handler(uint32_t button_state, uint32_t has_changed)
 	}
 }
 
-void cam_send(const void *buf, size_t len){
+uint32_t cam_send(const void *buf, size_t len){
+	uint32_t sent_len = 0;
+	
+	total_bytes_sent += len;
+	int now = k_uptime_get() / 1000;
+	if (now != last_print_time) {
+		LOG_INF("Throughput: %u bytes/sec", total_bytes_sent);
+		total_bytes_sent = 0;
+		last_print_time = now;
+	}
 		#if defined(CONFIG_SAMPLE_SCOKET_TCP)
 			if (send(tcp_server_socket, buf, len, 0) == -1) {
 				perror("Sending failed");
@@ -124,8 +136,14 @@ void cam_send(const void *buf, size_t len){
 				return;
 			}
 		#else
-			sendto(udp_socket, buf, len, 0, (struct sockaddr *)&pc_addr,  sizeof(pc_addr));
+		for (uint8_t i = 0; i < (len/1024); i++) {
+			sent_len += sendto(udp_socket, (uint8_t *)buf + (i * 1024), 1024, 0, (struct sockaddr *)&pc_addr, sizeof(pc_addr));
+		}
+		if (len % 1024) {
+			sent_len += sendto(udp_socket, (uint8_t *)buf + (len - (len % 1024)), len % 1024, 0, (struct sockaddr *)&pc_addr, sizeof(pc_addr));
+		}
 		#endif
+		return sent_len;
 }
 
 /* Thread to setup WiFi, Network, Sockets step by step */

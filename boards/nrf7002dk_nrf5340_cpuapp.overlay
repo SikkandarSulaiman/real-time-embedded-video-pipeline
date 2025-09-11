@@ -7,8 +7,6 @@
 &spi0 { status = "disabled";};
 &spi1 { status = "disabled";};
 &spi2 { status = "disabled";};
-&spi4 { status = "disabled";};
-
 
 / {
     aliases {
@@ -20,7 +18,7 @@
     gpio_inputs {
         compatible = "gpio-keys";
         spiready: spi_ready_signal {
-            gpios = <&gpio0 9 (GPIO_PULL_UP)>;
+            gpios = <&gpio0 30 (GPIO_PULL_UP)>;
             label = "SPI slave data ready signal";
         };
     };

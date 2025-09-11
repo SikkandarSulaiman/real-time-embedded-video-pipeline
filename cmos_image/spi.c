@@ -10,7 +10,7 @@
 #include <zephyr/drivers/spi.h>
 
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
-#define SPI_FREQUENCY 8000000
+#define SPI_FREQUENCY 32000000
 #define SPI_SLAVE 0
 #define SPI_DELAY 0
 #define MY_SPI_MASTER DEVICE_DT_GET(DT_NODELABEL(my_spi_master))
@@ -102,7 +102,7 @@ int app_spi_read(app_spi_master_t *hspim, uint8_t *rx_buf, uint32_t len, void *c
         return err;
     }
 
-    // wait_for_slave_ready(hspim);
+    wait_for_slave_ready(hspim);
     if (cb) {
         err = spi_transceive_cb(hspim->spi_dev, hspim->p_spi_cfg, &tx_spi_buf_set, &rx_spi_buf_set, (spi_callback_t)cb, NULL);
     } else {

@@ -106,11 +106,11 @@ int app_cam_recv_frame_size(app_cam_image_t *cam_img) {
         LOG_ERR("SPI frame size error: %d", err);
         return err;
 	} else {
-		LOG_INF("SPI RX: %02X, %02X, %02X", rx_frame_data[0], rx_frame_data[1], rx_frame_data[2]);
+		LOG_DBG("SPI RX: %02X, %02X, %02X", rx_frame_data[0], rx_frame_data[1], rx_frame_data[2]);
     }
 
     frame_size = (rx_frame_data[0] << 16) | (rx_frame_data[1] << 8) | rx_frame_data[2];
-    LOG_INF("Frame size: %d bytes", frame_size);
+    LOG_DBG("Frame size: %d bytes", frame_size);
 
     if ((frame_size < MIN_CAM_IMAGE_FRAME_SIZE) || (frame_size > MAX_CAM_IMAGE_FRAME_SIZE)) {
         LOG_ERR("Frame size out of range %d", frame_size);

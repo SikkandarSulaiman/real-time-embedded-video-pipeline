@@ -20,6 +20,8 @@ LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 
 static const struct bt_le_conn_param *conn_param = BT_LE_CONN_PARAM(9, 9, 0, 400);
 
+#include "image_capture.h"
+
 
 struct client_state {
     uint8_t req_stream      : 1;
@@ -315,6 +317,8 @@ static struct bt_its_cb its_cb = {
 	.rx_cb = its_rx_callback,
 };
 
+extern struct k_msgq img_chunk_tx_q;
+
 static void app_bt_thread_func(void)
 {
 	int err;
@@ -414,25 +418,27 @@ static void app_bt_thread_func(void)
 					break;
 				}
 
-		case ITS_RX_CMD_WIFIACTIVE: { 
- 		uint8_t x = app_cmd.its_rx_event.data[0];
-		if (!client_state_socket.stream_active && x == 0x01) {
-        client_state_socket.req_stream = 1;
-		printk("WIFI ACTIVE\n");
-    		}
-			   
-		if (client_state_socket.stream_active && x == 0x00) {
-             printk("WIFI INACTIVE\n");
-            client_state_socket.req_stream_stop = 1;
-        }
-			  
+			case ITS_RX_CMD_WIFIACTIVE: { 
+			uint8_t x = app_cmd.its_rx_event.data[0];
+			if (!client_state_socket.stream_active && x == 0x01) {
+				client_state_socket.req_stream = 1;
+				printk("WIFI ACTIVE\n");
+				register_img_tx_client(&img_chunk_tx_q);
+				start_image_transfer();
+			}
+				
+			if (client_state_socket.stream_active && x == 0x00) {
+				printk("WIFI INACTIVE\n");
+				client_state_socket.req_stream_stop = 1;
+			}
+				
 
-			// case ITS_RX_CMD_BLEACTIVE: { }
-			// 	printk("BLE ACTIVE\n");
+				// case ITS_RX_CMD_BLEACTIVE: { }
+				// 	printk("BLE ACTIVE\n");
 
-			//    printk("BLE INACTIVE\n");
-		}
-	break;
+				//    printk("BLE INACTIVE\n");
+			}
+			break;
 
 			
 				default:

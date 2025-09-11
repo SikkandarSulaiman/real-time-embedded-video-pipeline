@@ -30,6 +30,7 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 
 /* to receive CMOS image */
 #include "image_capture.h"
+#include "socket_client.h"
 /* create a message queue and register it to image capture thread */
 K_MSGQ_DEFINE(img_chunk_tx_q, sizeof(img_tx_command_t), 8, 4);
 /* debug probe pins */
@@ -351,7 +352,6 @@ static int client_check_start_request(struct client_state *state)
     if (state->req_stream && !state->stream_active) {
         state->req_stream = 0;
         state->stream_active = 1;
-        register_img_tx_client(&img_chunk_tx_q);
         return 1;
     }
     return 0;
@@ -591,6 +591,7 @@ int main(void)
 {
     int err;
     int ret;
+    uint32_t sent_bytes = 0;
 
 #if defined(CLOCK_FEATURE_HFCLK_DIVIDE_PRESENT) || NRF_CLOCK_HAS_HFCLK192M
     /* hardcode to 128MHz */
@@ -609,8 +610,6 @@ int main(void)
     k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
 
     img_tx_command_t img_tx_cmd;
-    start_image_transfer();
-    struct gpio_dt_spec spi_ready = GPIO_DT_SPEC_GET(DT_ALIAS(spisig), gpios);
 
     while (1) {
         struct app_command_t new_command;
@@ -655,22 +654,26 @@ int main(void)
         }
 
         // LOG_INF("SPI RDY=%d", gpio_pin_get_dt(&spi_ready));
+        // gpio_pin_toggle_dt(&p01);
+        // gpio_pin_toggle_dt(&p02);
 
         // video_preview();
         // k_sleep(K_USEC(100)); // 需要时可打开降低占用
 
+        #if 1
 		if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
 			err = 0;
             switch (img_tx_cmd.cmdtype) {
                 case IMG_TX_CMD_HEADER:
                     LOG_INF("Sending picture header: %d bytes", img_tx_cmd.frame_size);
+                    sent_bytes = 0;
                     uint8_t header[] = {0xFF, 0xAA, 0x01};
                     cam_send(header, sizeof(header));
                     cam_send((uint8_t *)&img_tx_cmd.frame_size, 4);
                     break;
                 case IMG_TX_CMD_DATA:
-                    LOG_INF("Sending data chunk %d, size %d bytes", img_tx_cmd.chunk_num, img_tx_cmd.len);
-                    cam_send(img_tx_cmd.data, img_tx_cmd.len);
+                    // LOG_INF("Sending data chunk %d, size %d bytes", img_tx_cmd.chunk_num, img_tx_cmd.len);
+                    sent_bytes += cam_send(img_tx_cmd.data, img_tx_cmd.len);
                     break;
                 case IMG_TX_CMD_FOOTER:
                     LOG_INF("Sending picture footer");
@@ -682,6 +685,7 @@ int main(void)
             }
             k_sem_give(img_tx_cmd.tx_complete_sem);
 		}
+        #endif
 
     }
     return 0;
