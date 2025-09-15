@@ -333,15 +333,27 @@ static void app_bt_thread_func(void)
 					break;
 				case ITS_RX_CMD_START_STREAM:
 					LOG_DBG("ITS RX CMD: Start Stream");
+					for(int i=0;i < 2; i++){
+						client_state_socket.req_stream_stop=1;
+						
 					if (app_callback_enable_stream) {
 						app_callback_enable_stream(true);
-					}
+					}}
 					break;
 				case ITS_RX_CMD_STOP_STREAM:
-					LOG_DBG("ITS RX CMD: Stop stream");
-					if (app_callback_enable_stream) {
+				LOG_DBG("ITS RX CMD: Stop stream");
+				if (app_callback_enable_stream) {
 						app_callback_enable_stream(false);
 					}
+				set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                       default_conn_handle, 20);
+            
+                int8_t txp_get = 0;
+                get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
+                                   default_conn_handle, &txp_get);
+                
+                LOG_INF("Fixed TXP = %d\n", txp_get);
+					
 					break;
 				case ITS_RX_CMD_CHANGE_RESOLUTION:
 					LOG_DBG("ITS RX CMD: Change res");
@@ -414,13 +426,19 @@ static void app_bt_thread_func(void)
 					break;
 				}
 
-		case ITS_RX_CMD_WIFIACTIVE: { 
- 		uint8_t x = app_cmd.its_rx_event.data[0];
-		if (!client_state_socket.stream_active && x == 0x01) {
-        client_state_socket.req_stream = 1;
-		printk("WIFI ACTIVE\n");
-    		}
-			   
+		case ITS_RX_CMD_WIFIACTIVE: {
+        uint8_t x = app_cmd.its_rx_event.data[0];
+        if (!client_state_socket.stream_active && x == 0x01) {
+        for (int i = 0; i < 2; i++) {
+            if (app_callback_enable_stream) {
+            app_callback_enable_stream(false);
+            client_state_socket.req_stream = 1;
+        }
+        
+            client_state_socket.req_stream = 1;}
+        printk("WIFI ACTIVE\n");
+            }
+			
 		if (client_state_socket.stream_active && x == 0x00) {
              printk("WIFI INACTIVE\n");
             client_state_socket.req_stream_stop = 1;
