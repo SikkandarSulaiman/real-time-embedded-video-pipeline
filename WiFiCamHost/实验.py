@@ -18,7 +18,7 @@ import math
 from datetime import datetime
 
 # ====== 严格模式开关 ======
-STRICT_MODE = True
+STRICT_MODE = False
 
 # ================= BLE 常量 =================
 try:
@@ -58,7 +58,100 @@ class AspectRatioLabel(QLabel):
         scaled = self._orig_pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         super().setPixmap(scaled)
 
-# ================= Wi-Fi UDP 客户端（严格：只认帧化 + SOI/EOI） =================
+# # ================= Wi-Fi UDP 客户端（严格：只认帧化 + SOI/EOI） =================
+# class SocketClient(QObject):
+#     command_receiving_signal = pyqtSignal(bytes)
+#     stop_signal = pyqtSignal()
+
+#     def __init__(self, cam_address='192.168.1.100', cam_port=60010, local_port=60000):
+#         super().__init__()
+#         self.cam_address = cam_address
+#         self.cam_port = cam_port
+#         self.local_port = local_port
+#         self.buffer_size = 65535
+
+#         self.pc_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+#         self.pc_socket.bind(('0.0.0.0', self.local_port))
+#         self.pc_socket.connect((cam_address, cam_port))
+#         self.pc_socket.settimeout(0.3)
+
+#         self.running = True
+#         self.stop_signal.connect(self.stop)
+#         self._buf = bytearray()
+
+#     def send_command(self, hex_str: str):
+#         try:
+#             data = bytes.fromhex(hex_str.replace(" ", ""))
+#             self.pc_socket.send(data)
+#         except Exception:
+#             QMessageBox.critical(None, "Error", "Fail to send command (UDP)")
+
+#     def run(self):
+#         try:
+#             while self.running:
+#                 try:
+#                     data = self.pc_socket.recv(self.buffer_size)
+#                 except socket.timeout:
+#                     continue
+#                 except Exception:
+#                     if self.running:
+#                         QMessageBox.critical(None, "Error", "Fail to receive packets (UDP)")
+#                     break
+
+#                 self._buf.extend(data)
+
+#                 # 严格模式：仅帧化提取；禁用 MJPEG 兜底
+#                 made = True
+#                 while made:
+#                     made = self._try_extract_framed()
+
+#                 if len(self._buf) > 8 * 1024 * 1024:
+#                     del self._buf[:4 * 1024 * 1024]
+#         finally:
+#             self.stop()
+
+#     def stop(self):
+#         self.running = False
+#         try:
+#             self.pc_socket.close()
+#         except Exception:
+#             pass
+
+#     # 帧化：FF AA | type | len(4 LE) | payload | FF BB （严格校验 JPEG 头尾）
+#     def _try_extract_framed(self) -> bool:
+#         s = self._buf.find(b"\xFF\xAA")
+#         if s == -1:
+#             return False
+#         if s > 0:
+#             del self._buf[:s]
+#         if len(self._buf) < 7:
+#             return False
+
+#         frame_type = self._buf[2]
+#         payload_len = int.from_bytes(self._buf[3:7], "little", signed=False)
+#         total = 7 + payload_len + 2
+#         if payload_len <= 0 or payload_len > 10_000_000:
+#             del self._buf[:2]
+#             return True
+#         if len(self._buf) < total:
+#             return False
+#         if self._buf[total-2:total] != b"\xFF\xBB":
+#             del self._buf[:2]
+#             return True
+
+#         # 严格：仅当 type=0x01 时检查 JPEG 头尾
+#         if frame_type == 0x01 and STRICT_MODE:
+#             payload = self._buf[7:7+payload_len]
+#             if not _has_jpeg_markers(payload):
+#                 del self._buf[:total]  # 丢弃该帧
+#                 return True
+
+#         full = bytes(self._buf[:total])
+#         self.command_receiving_signal.emit(full)
+#         del self._buf[:total]
+#         return True 严格板
+
+
 class SocketClient(QObject):
     command_receiving_signal = pyqtSignal(bytes)
     stop_signal = pyqtSignal()
@@ -77,14 +170,11 @@ class SocketClient(QObject):
 
         self.running = True
         self.stop_signal.connect(self.stop)
-        self._buf = bytearray()
 
-    def send_command(self, hex_str: str):
-        try:
-            data = bytes.fromhex(hex_str.replace(" ", ""))
-            self.pc_socket.send(data)
-        except Exception:
-            QMessageBox.critical(None, "Error", "Fail to send command (UDP)")
+        # 非严格：基于起止分隔符的缓冲
+        self._buf = bytearray()
+        self._in_frame = False
+        self._max_frame = 10_000_000  # 10MB 上限，防止内存炸裂
 
     def run(self):
         try:
@@ -100,15 +190,49 @@ class SocketClient(QObject):
 
                 self._buf.extend(data)
 
-                # 严格模式：仅帧化提取；禁用 MJPEG 兜底
+                # 可能一次拼出多帧
                 made = True
                 while made:
-                    made = self._try_extract_framed()
-
+                    made = self._try_extract_delimited()
+                # 背压：缓存太大就丢掉前半
                 if len(self._buf) > 8 * 1024 * 1024:
                     del self._buf[:4 * 1024 * 1024]
         finally:
             self.stop()
+
+    def _try_extract_delimited(self) -> bool:
+        """
+        非严格成帧：FF AA ... FF BB
+        - 不依赖长度字段
+        - 允许跨包
+        """
+        # 找起始
+        s = self._buf.find(b"\xFF\xAA")
+        if s == -1:
+            # 只保留少量尾巴以防止撕裂头
+            if len(self._buf) > 4:
+                del self._buf[:-4]
+            return False
+
+        # 扔掉起始前的垃圾
+        if s > 0:
+            del self._buf[:s]
+
+        # 查找结束标记
+        e = self._buf.find(b"\xFF\xBB", 2)  # 从2开始，避免把头当尾
+        if e == -1:
+            # 还没收齐
+            # 保护：单帧过大就丢弃重来
+            if len(self._buf) > self._max_frame:
+                del self._buf[:2]  # 丢掉头两个字节，尝试重新对齐
+                return True
+            return False
+
+        total = e + 2   # e 是尾标的起点，+2 含尾两个字节
+        full = bytes(self._buf[:total])
+        self.command_receiving_signal.emit(full)
+        del self._buf[:total]
+        return True
 
     def stop(self):
         self.running = False
@@ -117,41 +241,54 @@ class SocketClient(QObject):
         except Exception:
             pass
 
-    # 帧化：FF AA | type | len(4 LE) | payload | FF BB （严格校验 JPEG 头尾）
-    def _try_extract_framed(self) -> bool:
-        s = self._buf.find(b"\xFF\xAA")
-        if s == -1:
-            return False
-        if s > 0:
-            del self._buf[:s]
-        if len(self._buf) < 7:
-            return False
+# # ================= UDP 帧解析/显示（再次做严格 JPEG 校验） =================
+# class ArducamMegaCameraDataProcess:
+#     def __init__(self):
+#         self._bytes_accum = 0
+#         self._frames_accum = 0
+#         self._t0 = time.time()
 
-        frame_type = self._buf[2]
-        payload_len = int.from_bytes(self._buf[3:7], "little", signed=False)
-        total = 7 + payload_len + 2
-        if payload_len <= 0 or payload_len > 10_000_000:
-            del self._buf[:2]
-            return True
-        if len(self._buf) < total:
-            return False
-        if self._buf[total-2:total] != b"\xFF\xBB":
-            del self._buf[:2]
-            return True
+#     def process_command(self, command: bytes):
+#         if len(command) < 9:
+#             return "Invalid packet"
 
-        # 严格：仅当 type=0x01 时检查 JPEG 头尾
-        if frame_type == 0x01 and STRICT_MODE:
-            payload = self._buf[7:7+payload_len]
-            if not _has_jpeg_markers(payload):
-                del self._buf[:total]  # 丢弃该帧
-                return True
+#         if not command.startswith(b'\xFF\xAA') or not command.endswith(b'\xFF\xBB'):
+#             return "Invalid start/stop marker"
 
-        full = bytes(self._buf[:total])
-        self.command_receiving_signal.emit(full)
-        del self._buf[:total]
-        return True
+#         ctype = command[2]
+#         if ctype == 0x01:
+#             n = int.from_bytes(command[3:7], "little")
+#             frame = command[7:7+n]
+#             if STRICT_MODE and not _has_jpeg_markers(frame):
+#                 return "Dropped frame: invalid JPEG markers"
+#             return self._on_jpeg(n, frame)
+#         elif ctype == 0x02:
+#             n = int.from_bytes(command[3:7], "little")
+#             info = command[7:7+n].decode('utf-8', errors='ignore')
+#             return f"Connected to WiFi Camera!\n{info}"
+#         else:
+#             return f"Type 0x{ctype:02X} ignored"
 
-# ================= UDP 帧解析/显示（再次做严格 JPEG 校验） =================
+#     def _on_jpeg(self, size: int, buf: bytes):
+#         try:
+#             Image.open(BytesIO(buf)).save("img.jpg", "JPEG")
+#         except Exception:
+#             pass
+
+#         self._bytes_accum += size
+#         self._frames_accum += 1
+#         now = time.time()
+#         dt = now - self._t0
+#         msg = f"FrameSize: {size} Bytes"
+#         if dt >= 1.0:
+#             fps = self._frames_accum / dt
+#             kbps = (self._bytes_accum * 8) / 1024.0 / dt
+#             msg += f" | FPS: {fps:.2f} | Throughput: {kbps:.2f} kbps"
+#             self._t0 = now
+#             self._bytes_accum = 0
+#             self._frames_accum = 0
+#         return msg
+
 class ArducamMegaCameraDataProcess:
     def __init__(self):
         self._bytes_accum = 0
@@ -159,27 +296,26 @@ class ArducamMegaCameraDataProcess:
         self._t0 = time.time()
 
     def process_command(self, command: bytes):
-        if len(command) < 9:
-            return "Invalid packet"
-
-        if not command.startswith(b'\xFF\xAA') or not command.endswith(b'\xFF\xBB'):
+        # 只要起始/结尾正确，就按 type 分支
+        if not (command.startswith(b"\xFF\xAA") and command.endswith(b"\xFF\xBB")):
             return "Invalid start/stop marker"
 
         ctype = command[2]
+        payload = command[7:-2] if len(command) >= 9 else b""
         if ctype == 0x01:
-            n = int.from_bytes(command[3:7], "little")
-            frame = command[7:7+n]
-            if STRICT_MODE and not _has_jpeg_markers(frame):
-                return "Dropped frame: invalid JPEG markers"
-            return self._on_jpeg(n, frame)
+            # 宽松：不检查 JPEG SOI/EOI，直接尝试保存/显示
+            return self._on_jpeg(len(payload), payload)
         elif ctype == 0x02:
-            n = int.from_bytes(command[3:7], "little")
-            info = command[7:7+n].decode('utf-8', errors='ignore')
+            try:
+                info = payload.decode("utf-8", errors="ignore")
+            except Exception:
+                info = ""
             return f"Connected to WiFi Camera!\n{info}"
         else:
             return f"Type 0x{ctype:02X} ignored"
 
     def _on_jpeg(self, size: int, buf: bytes):
+        # 尝试落盘，不因异常中断
         try:
             Image.open(BytesIO(buf)).save("img.jpg", "JPEG")
         except Exception:
@@ -719,11 +855,13 @@ class WifiCamHostGUI(QMainWindow):
         lbox.setSpacing(6)
 
         self.log_text = QPlainTextEdit(
-            "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
-            "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
-            "TXP control：固定目标 800000 bps，每秒发送 0x07 <desired_txp>\n"
-            "RSSI：连接后每秒读取一次并显示在右侧。\n"
-            "Logging：点击 Start/Stop 将日志保存到桌面。\n"
+            # "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
+            # "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
+            # "TXP control：固定目标 800000 bps，每秒发送 0x07 <desired_txp>\n"
+            # "RSSI：连接后每秒读取一次并显示在右侧。\n"
+            # "Logging：点击 Start/Stop 将日志保存到桌面。\n"
+            "Hello World!\n"
+
         )
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(180)
@@ -995,3 +1133,4 @@ if __name__ == "__main__":
     w = WifiCamHostGUI()
     w.show()
     sys.exit(app.exec())
+ 

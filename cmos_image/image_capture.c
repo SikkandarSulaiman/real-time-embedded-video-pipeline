@@ -213,6 +213,7 @@ static void img_capture_main(void) {
                         singleton_tx_cmd.tx_complete_sem = &tx_clients[i].img_tx_complete_sem;
                         k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
                     }
+                    PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                 }
                 app_cam_reset_handle(&h_cam_image);
                 PUT_CMD_SELF(CAM_START_NEW_IMAGE);

@@ -10,7 +10,7 @@
 #include <zephyr/drivers/spi.h>
 
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
-#define SPI_FREQUENCY 32000000
+#define SPI_FREQUENCY 16000000
 #define SPI_SLAVE 0
 #define SPI_DELAY 0
 #define MY_SPI_MASTER DEVICE_DT_GET(DT_NODELABEL(my_spi_master))

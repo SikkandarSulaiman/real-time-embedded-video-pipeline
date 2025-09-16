@@ -653,32 +653,49 @@ int main(void)
             }
         }
 
-        // LOG_INF("SPI RDY=%d", gpio_pin_get_dt(&spi_ready));
-        // gpio_pin_toggle_dt(&p01);
-        // gpio_pin_toggle_dt(&p02);
-
         // video_preview();
         // k_sleep(K_USEC(100)); // 需要时可打开降低占用
 
-        #if 1
+        #if 0 // 0 for BLE, 1 for SOCKET
 		if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
 			err = 0;
             switch (img_tx_cmd.cmdtype) {
                 case IMG_TX_CMD_HEADER:
-                    LOG_INF("Sending picture header: %d bytes", img_tx_cmd.frame_size);
+                    LOG_DBG("Sending picture header: %d bytes", img_tx_cmd.frame_size);
                     sent_bytes = 0;
                     uint8_t header[] = {0xFF, 0xAA, 0x01};
                     cam_send(header, sizeof(header));
                     cam_send((uint8_t *)&img_tx_cmd.frame_size, 4);
                     break;
                 case IMG_TX_CMD_DATA:
-                    // LOG_INF("Sending data chunk %d, size %d bytes", img_tx_cmd.chunk_num, img_tx_cmd.len);
+                    LOG_DBG("Sending data chunk %d, size %d bytes", img_tx_cmd.chunk_num, img_tx_cmd.len);
                     sent_bytes += cam_send(img_tx_cmd.data, img_tx_cmd.len);
                     break;
                 case IMG_TX_CMD_FOOTER:
-                    LOG_INF("Sending picture footer");
+                    LOG_DBG("Sending picture footer");
                     uint8_t footer[] = {0xFF, 0xBB};
                     cam_send(footer, sizeof(footer));
+                    break;
+                default:
+                    break;
+            }
+            k_sem_give(img_tx_cmd.tx_complete_sem);
+		}
+        #else
+        if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
+			err = 0;
+            switch (img_tx_cmd.cmdtype) {
+                case IMG_TX_CMD_HEADER:
+                    sent_bytes = 0;
+                    LOG_DBG("Sending picture header: %d bytes", img_tx_cmd.frame_size);
+                    app_bt_send_picture_header(img_tx_cmd.frame_size);
+                    break;
+                case IMG_TX_CMD_DATA:
+                    app_bt_send_picture_data(img_tx_cmd.data, img_tx_cmd.len);
+                    sent_bytes += img_tx_cmd.len;
+                    break;
+                case IMG_TX_CMD_FOOTER:
+                    LOG_DBG("Sent image data total %d bytes", sent_bytes);
                     break;
                 default:
                     break;

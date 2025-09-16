@@ -21,7 +21,7 @@ LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 static const struct bt_le_conn_param *conn_param = BT_LE_CONN_PARAM(9, 9, 0, 400);
 
 #include "image_capture.h"
-
+#include "socket_client.h"
 
 struct client_state {
     uint8_t req_stream      : 1;
@@ -337,6 +337,8 @@ static void app_bt_thread_func(void)
 					break;
 				case ITS_RX_CMD_START_STREAM:
 					LOG_DBG("ITS RX CMD: Start Stream");
+					register_img_tx_client(&img_chunk_tx_q);
+					start_image_transfer();
 					if (app_callback_enable_stream) {
 						app_callback_enable_stream(true);
 					}
