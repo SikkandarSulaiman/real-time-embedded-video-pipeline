@@ -44,6 +44,17 @@ static struct its_ble_params_info_t ble_params_info = {.con_interval = 0, .mtu =
 // In order to maximize data throughput, scale the notifications after the TX data length
 static int le_tx_data_length = 20;
 
+#include <string.h>  // memcpy()
+
+static float read_le_f32(const uint8_t *p)
+{
+    uint32_t u = sys_get_le32(p);  // <zephyr/sys/byteorder.h> 已经包含
+    float f;
+    memcpy(&f, &u, sizeof(f));     // 避免严格别名引发的问题
+    return f;
+}
+
+
  static void set_tx_power(uint8_t handle_type, uint16_t handle, int8_t tx_pwr_lvl)
  {
 	 struct bt_hci_cp_vs_write_tx_power_level *cp;
@@ -451,6 +462,32 @@ static void app_bt_thread_func(void)
 			//    printk("BLE INACTIVE\n");
 		}
 	break;
+
+	
+		case ITS_RX_CMD_THROUGHPUT_NOTIFY: {
+			if (app_cmd.its_rx_event.len < 4) {
+				LOG_WRN("ITS_RX_CMD_THROUGHPUT_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
+				break;
+			}
+			float tp = read_le_f32(&app_cmd.its_rx_event.data[0]);
+			/* 按两位小数输出，例如 1200.00 */
+			printk("THROUGHPUT = %.2f\n", tp);
+			LOG_INF("Throughput notify: %.2f", tp);
+			break;
+		}
+
+		case ITS_RX_CMD_BORDER_NOTIFY: {
+			if (app_cmd.its_rx_event.len < 8) {
+				LOG_WRN("ITS_RX_CMD_BORDER_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
+				break;
+			}
+			float x = read_le_f32(&app_cmd.its_rx_event.data[0]);
+			float y = read_le_f32(&app_cmd.its_rx_event.data[4]);
+			/* 按两位小数输出，例如 (300.00, 400.00) */
+			printk("BORDER = (%.2f, %.2f)\n", x, y);
+			LOG_INF("Border notify: (%.2f, %.2f)", x, y);
+			break;
+		}
 
 			
 				default:

@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="SELECTIVE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="c3e41755-a821-475b-a5b5-6b23db0b6ba6" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/WiFiCamHost.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/IM2.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/TCP接收保存桌面.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/WiFi_Cam_Host_TCP.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/bleak_its 1.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/config.ini" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000000.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000001.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000002.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000003.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000004.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/frames_ultra/frame_000005.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/icon.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/img.jpg" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/license .txt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/requirements.txt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/wifiBLE双接收端.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/实验.py" beforeDir="false" afterPath="$PROJECT_DIR$/实验.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/拉萨WiFi_Cam_Host_UDP.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/.ninja_deps" beforeDir="false" afterPath="$PROJECT_DIR$/../build/.ninja_deps" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/.ninja_log" beforeDir="false" afterPath="$PROJECT_DIR$/../build/.ninja_log" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CMakeASMCompiler.cmake" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CMakeCCompiler.cmake" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CMakeCXXCompiler.cmake" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CMakeSystem.cmake" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CompilerIdC/CMakeCCompilerId.c" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CompilerIdC/CMakeCCompilerId.o" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CompilerIdCXX/CMakeCXXCompilerId.cpp" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/3.21.0/CompilerIdCXX/CMakeCXXCompilerId.o" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/CMakeOutput.log" beforeDir="false" afterPath="$PROJECT_DIR$/../build/CMakeFiles/CMakeOutput.log" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/app.dir/src/app_bluetooth.c.obj" beforeDir="false" afterPath="$PROJECT_DIR$/../build/CMakeFiles/app.dir/src/app_bluetooth.c.obj" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/CMakeFiles/app.dir/src/its.c.obj" beforeDir="false" afterPath="$PROJECT_DIR$/../build/CMakeFiles/app.dir/src/its.c.obj" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/app/libapp.a" beforeDir="false" afterPath="$PROJECT_DIR$/../build/app/libapp.a" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/hci_ipc/.ninja_deps" beforeDir="false" afterPath="$PROJECT_DIR$/../build/hci_ipc/.ninja_deps" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/hci_ipc/.ninja_log" beforeDir="false" afterPath="$PROJECT_DIR$/../build/hci_ipc/.ninja_log" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/hci_ipc/CMakeFiles/CMakeOutput.log" beforeDir="false" afterPath="$PROJECT_DIR$/../build/hci_ipc/CMakeFiles/CMakeOutput.log" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/hci_ipc/zephyr/edt.pickle" beforeDir="false" afterPath="$PROJECT_DIR$/../build/hci_ipc/zephyr/edt.pickle" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/edt.pickle" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/edt.pickle" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/isr_tables.c" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/isr_tables.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/lib/posix/options/CMakeFiles/lib__posix__options.dir/uname.c.obj" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/lib/posix/options/CMakeFiles/lib__posix__options.dir/uname.c.obj" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/lib/posix/options/liblib__posix__options.a" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/lib/posix/options/liblib__posix__options.a" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/merged.hex" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/merged.hex" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/merged_domains.hex" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/merged_domains.hex" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr.bin" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr.bin" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr.elf" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr.elf" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr.hex" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr.hex" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr.map" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr.map" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr.stat" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr.stat" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr_final.map" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr_final.map" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr_pre0.elf" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr_pre0.elf" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../build/zephyr/zephyr_pre0.map" beforeDir="false" afterPath="$PROJECT_DIR$/../build/zephyr/zephyr_pre0.map" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../include/its.h" beforeDir="false" afterPath="$PROJECT_DIR$/../include/its.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../receiver/Final.py" beforeDir="false" afterPath="$PROJECT_DIR$/../receiver/Final.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../src/app_bluetooth.c" beforeDir="false" afterPath="$PROJECT_DIR$/../src/app_bluetooth.c" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="FileTemplateManagerImpl">
+    <option name="RECENT_TEMPLATES">
+      <list>
+        <option value="Python Script" />
+      </list>
+    </option>
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$/.." />
+  </component>
+  <component name="ProjectColorInfo">{
+  &quot;customColor&quot;: &quot;&quot;,
+  &quot;associatedIndex&quot;: 8
+}</component>
+  <component name="ProjectId" id="32DI39KVWy4KjYLWwA8kdtuFoMb" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;Python.Final.executor&quot;: &quot;Run&quot;,
+    &quot;Python.wifiBLE双接收端.executor&quot;: &quot;Run&quot;,
+    &quot;Python.实验.executor&quot;: &quot;Run&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;master&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
+  }
+}</component>
+  <component name="RunManager" selected="Python.Final">
+    <configuration name="实验" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+      <module name="WiFiCamHost" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+      <option name="IS_MODULE_SDK" value="true" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/实验.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
+    <configuration name="Final" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+      <module name="WiFiCamHost" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/../receiver" />
+      <option name="IS_MODULE_SDK" value="false" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/../receiver/Final.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
+    <configuration name="wifiBLE双接收端" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+      <module name="WiFiCamHost" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+      <option name="IS_MODULE_SDK" value="true" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/wifiBLE双接收端.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
+    <recent_temporary>
+      <list>
+        <item itemvalue="Python.Final" />
+        <item itemvalue="Python.实验" />
+        <item itemvalue="Python.wifiBLE双接收端" />
+      </list>
+    </recent_temporary>
+  </component>
+  <component name="SharedIndexes">
+    <attachedChunks>
+      <set>
+        <option value="bundled-js-predefined-d6986cc7102b-5c90d61e3bab-JavaScript-PY-242.23726.102" />
+        <option value="bundled-python-sdk-5e1850174b45-399fe30bd8c1-com.jetbrains.pycharm.pro.sharedIndexes.bundled-PY-242.23726.102" />
+      </set>
+    </attachedChunks>
+  </component>
+  <component name="SpellCheckerSettings" RuntimeDictionaries="0" Folders="0" CustomDictionaries="0" DefaultDictionary="application-level" UseSingleDictionary="true" transferred="true" />
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="c3e41755-a821-475b-a5b5-6b23db0b6ba6" name="Changes" comment="" />
+      <created>1756948515343</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1756948515343</updated>
+      <workItem from="1756948516919" duration="52757000" />
+      <workItem from="1758895381011" duration="1293000" />
+    </task>
+    <servers />
+  </component>
+  <component name="TypeScriptGeneratedFilesManager">
+    <option name="version" value="3" />
+  </component>
+  <component name="XDebuggerManager">
+    <breakpoint-manager>
+      <breakpoints>
+        <line-breakpoint enabled="true" suspend="THREAD" type="jupyter-line">
+          <url>notebook:///Users/gary/Desktop/dissertation/Motility/IMU在体内-4.ipynb</url>
+          <line>244</line>
+          <option name="timeStamp" value="1" />
+        </line-breakpoint>
+      </breakpoints>
+    </breakpoint-manager>
+  </component>
+  <component name="com.intellij.coverage.CoverageDataManagerImpl">
+    <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$Final.coverage" NAME="Final Coverage Results" MODIFIED="1758896489279" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/../receiver" />
+    <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$wifiBLE.coverage" NAME="wifiBLE双接收端 Coverage Results" MODIFIED="1756953956314" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
+    <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$.coverage" NAME="实验 Coverage Results" MODIFIED="1758895413473" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
+  </component>
+</project>

@@ -14,8 +14,10 @@ from PIL import Image
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
-import math
+import mathp
 from datetime import datetime
+import struct  # ← 新增
+
 
 # ====== 严格模式开关 ======
 STRICT_MODE = True
@@ -345,6 +347,25 @@ class BLEWorker(QObject):
         else:
             self.log.emit("[BLE][TX][ERR] Not connected.")
 
+        @pyqtSlot(float, float)
+    def send_bbox(self, x: float, y: float):
+        """单次上报边框 (x, y) 给 Nordic：0x0B + <ff, LE>"""
+        if not (self._loop and self._client and self._client.is_connected):
+            self.log.emit("[BLE][ITS][BORDER][ERR] Not connected.")
+            return
+
+        async def _send():
+            try:
+                payload = struct.pack('<ff', float(x), float(y))
+                await self._client.write_gatt_char(RX_CHAR_UUID, bytes([0x0B]) + payload, response=True)
+                self.log.emit(f"[BLE][ITS] BORDER sent: ({x:.2f}, {y:.2f})")
+            except Exception as e:
+                self.log.emit(f"[BLE][ITS][BORDER][ERR] {e}")
+
+        # 丢到 BLEWorker 的事件循环里执行
+        self._loop.call_soon_threadsafe(lambda: asyncio.create_task(_send()))
+
+
     async def _main(self):
         backoff = 1.0
         while not self._stop_evt.is_set():
@@ -423,6 +444,15 @@ class BLEWorker(QObject):
 
                             # —— 日志：吞吐打印
                             self.log.emit(f"[BLE 1s] {kbps:7.2f} kbps, {fps:5.2f} fps")
+
+                            # === 每秒上报吞吐（0x0A） ===
+                            try:
+                                tp_payload = struct.pack('<f', float(kbps))  # 单位：kbps
+                                await client.write_gatt_char(RX_CHAR_UUID, bytes([0x0A]) + tp_payload, response=True)
+                                self.log.emit(f"[BLE][ITS] THROUGHPUT sent: {kbps:.2f} kbps")
+                                except Exception as e:
+                                self.log.emit(f"[BLE][ITS][THROUGHPUT][ERR] {e}")
+
 
                             # —— TXP 控制（固定目标 800000 bps）：用 EWMA 做反馈
                             if self._txp_enabled:
