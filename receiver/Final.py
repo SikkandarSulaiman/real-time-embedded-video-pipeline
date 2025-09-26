@@ -415,11 +415,11 @@ class BLEWorker(QObject):
 
         # TXP 控制
         self._ewma_rate_bps: Optional[float] = None
-        self._ewma_tau_sec: float = 2.0  # 平滑时间常数
+        self._ewma_tau_sec: float = 2.8  # 平滑时间常数
         self._txp_enabled = False
-        self._txp_value = 8
-        self._txp_min = -40
-        self._txp_max = 3
+        self._txp_value = 20
+        self._txp_min = -30
+        self._txp_max = 20
         self._rate_target_bps: float = 800_000.0  # 固定目标：800000 bps
         self._pid = SimplePID(kp=9e-6, ki=0.0, kd=1e-7, i_limit=0.5, out_limit=3.0)
 
@@ -873,14 +873,14 @@ class WifiCamHostGUI(QMainWindow):
         btn_send.clicked.connect(self._on_ble_send_cmd)
 
         # RSSI 标签
-        self.lbl_rssi = QLabel("RSSI: — dBm")
-        self.lbl_rssi.setAlignment(Qt.AlignLeft)
+        # self.lbl_rssi = QLabel("RSSI: — dBm")
+        # self.lbl_rssi.setAlignment(Qt.AlignLeft)
 
         blyt.addWidget(self.btn_ble_connect, 0, 0, 1, 2)
         blyt.addWidget(self.btn_txp,         1, 0, 1, 2)
         blyt.addWidget(self.ble_cmd_edit,    2, 0, 1, 1)
         blyt.addWidget(btn_send,             2, 1, 1, 1)
-        blyt.addWidget(self.lbl_rssi,        3, 0, 1, 2)
+        # blyt.addWidget(self.lbl_rssi,        3, 0, 1, 2)
 
         # ---- BBox 输入与发送 ----
         self.edit_bbox_x = QLineEdit("66.0")

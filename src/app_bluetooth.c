@@ -471,8 +471,8 @@ static void app_bt_thread_func(void)
 			}
 			float tp = read_le_f32(&app_cmd.its_rx_event.data[0]);
 			/* 按两位小数输出，例如 1200.00 */
-			printk("THROUGHPUT = %.2f\n", tp);
-			LOG_INF("Throughput notify: %.2f", tp);
+			// printk("THROUGHPUT = %.2f\n", tp);
+			LOG_INF("Throughput notify: %.2f", (double)tp);
 			break;
 		}
 
@@ -484,8 +484,8 @@ static void app_bt_thread_func(void)
 			float x = read_le_f32(&app_cmd.its_rx_event.data[0]);
 			float y = read_le_f32(&app_cmd.its_rx_event.data[4]);
 			/* 按两位小数输出，例如 (300.00, 400.00) */
-			printk("BORDER = (%.2f, %.2f)\n", x, y);
-			LOG_INF("Border notify: (%.2f, %.2f)", x, y);
+			// printk("BORDER = (%.2f, %.2f)\n", x, y);
+			LOG_INF("Border notify: (%.2f, %.2f)", (double)x, (double)y);
 			break;
 		}
 
