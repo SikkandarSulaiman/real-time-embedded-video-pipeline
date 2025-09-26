@@ -1,5 +1,5 @@
 The target system is: Generic - 3.6.99 - arm
-The host system is: Darwin - 24.6.0 - arm64
+The host system is: Darwin - 25.0.0 - arm64
 Compiling the C compiler identification source file "CMakeCCompilerId.c" succeeded.
 Compiler: /opt/nordic/ncs/toolchains/f8037e9b83/opt/zephyr-sdk/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc 
 Build flags: 
@@ -35,18 +35,18 @@ warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 Determining if files stdatomic.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_cb21a && [1/2] Building C object CMakeFiles/cmTC_cb21a.dir/HAVE_STDATOMIC_H.c.obj
-[2/2] Linking C executable cmTC_cb21a
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_cb21a.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_77957 && [1/2] Building C object CMakeFiles/cmTC_77957.dir/HAVE_STDATOMIC_H.c.obj
+[2/2] Linking C executable cmTC_77957
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_77957.dir/HAVE_STDATOMIC_H.c.obj: linker input file unused because linking not done
 
 
 
 Determining if files fcntl.h exist passed with the following output:
 Change Dir: /Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build/CMakeFiles/CMakeTmp
 
-Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_db158 && [1/2] Building C object CMakeFiles/cmTC_db158.dir/HAVE_FCNTL_H.c.obj
-[2/2] Linking C executable cmTC_db158
-arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_db158.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
+Run Build Command(s):/opt/nordic/ncs/toolchains/f8037e9b83/bin/ninja cmTC_18686 && [1/2] Building C object CMakeFiles/cmTC_18686.dir/HAVE_FCNTL_H.c.obj
+[2/2] Linking C executable cmTC_18686
+arm-zephyr-eabi-gcc: warning: CMakeFiles/cmTC_18686.dir/HAVE_FCNTL_H.c.obj: linker input file unused because linking not done
 
 
 
