@@ -48,3 +48,4 @@
 *.project
 # Other
 Thumbs.db
+dumps/

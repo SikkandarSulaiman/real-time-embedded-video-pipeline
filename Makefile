@@ -92,6 +92,7 @@ app/cam/cam_hal.c \
 app/cam/capture_thread.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
+app/message/message.c \
 Core/Src/gpio.c \
 Core/Src/dcmi.c \
 Core/Src/dma.c \
@@ -173,7 +174,8 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Device/ST/STM32H7xx/Include \
 -IDrivers/CMSIS/Include \
 -Iapp/utils \
--Iapp/cam
+-Iapp/cam \
+-Iapp/message
 
 
 # compile gcc flags
