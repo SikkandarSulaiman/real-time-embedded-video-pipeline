@@ -1,4 +1,6 @@
 #include "main.h"
+#include "cam_hal.h"
+#include "capture_thread.h"
 
 #define SNAPSHOT_MODE
 
@@ -25,7 +27,7 @@ void dcmi_init(void)
     __HAL_DCMI_ENABLE(&hdcmi);
     
     __HAL_DCMI_DISABLE_IT(&hdcmi, DCMI_IT_VSYNC | DCMI_IT_ERR | DCMI_IT_OVR);
-    HAL_NVIC_SetPriority(DCMI_IRQn, 2, 2);
+    HAL_NVIC_SetPriority(DCMI_IRQn, 5, 0);  /* Priority 5 or higher to allow FreeRTOS API calls */
     HAL_NVIC_EnableIRQ(DCMI_IRQn);
 }
 
@@ -91,5 +93,5 @@ void HAL_DCMI_FrameEventCallback(DCMI_HandleTypeDef *hdcmi)
     dma_bytes_copied = (dma_requested_words - __HAL_DMA_GET_COUNTER(&hdma_dcmi)) * 4U;
     __HAL_DCMI_ENABLE_IT(hdcmi, DCMI_IT_FRAME);
 
-    g_frame_captured = 1;
+    notify_frame_rx(dma_bytes_copied);
 }
