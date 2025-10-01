@@ -27,8 +27,56 @@ typedef enum {
     MSG_SET_CAPTURE_INTERVAL,
     MSG_GET_CAPTURE_INTERVAL,
     MSG_NOTIFY_DCMI_FRAME_READY,
+    MSG_NOTIFY_FRAME_TX_CPLT,
+    MSG_WAIT_FOR_TX_COMPLETE,
     MSG_ID_MAX
 } MSG_ID_T;
+
+#define DEFINE_MSG_PAYLOAD_WITH_1_U32_ARG(_NAME_, _ARG0_)  \
+struct  \
+{   \
+    uint32_t    _ARG0_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_2_U16_ARGS(_NAME_, _ARG0_, _ARG1_)  \
+struct  \
+{   \
+    uint16_t     _ARG0_;   \
+    uint16_t     _ARG1_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(_NAME_, _ARG0_, _ARG1_, _ARG2_, _ARG3_)  \
+struct  \
+{   \
+    uint8_t     _ARG0_;   \
+    uint8_t     _ARG1_;   \
+    uint8_t     _ARG2_;   \
+    uint8_t     _ARG3_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_1_U8_1_U16_1_U8_ARG(_NAME_, _ARG0_, _ARG1_, _ARG2_)  \
+struct  \
+{   \
+    uint8_t     _ARG0_;   \
+    uint16_t    _ARG1_;   \
+    uint8_t    _ARG2_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_2_U8_1_U16_ARG(_NAME_, _ARG0_, _ARG1_,_ARG2_)  \
+struct  \
+{   \
+    uint8_t     _ARG0_;   \
+    uint8_t     _ARG1_;   \
+    uint16_t    _ARG2_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_1_U16_2_U8_ARGS(_NAME_, _ARG0_, _ARG1_,_ARG2_)  \
+struct  \
+{   \
+    uint16_t     _ARG0_;   \
+    uint8_t      _ARG1_;   \
+    uint8_t      _ARG2_;   \
+}_NAME_
 
 #pragma push
 #pragma pack(1)
@@ -59,6 +107,8 @@ typedef struct {
         uint32_t val_u32;
         float val_f32;
         uint8_t payload[4];
+        void* val_ptr;
+        DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(buf_index, _unused0_, _unused1_, available, val);
     };
     uint16_t reserved;
     uint8_t crc;

@@ -93,5 +93,6 @@ void HAL_DCMI_FrameEventCallback(DCMI_HandleTypeDef *hdcmi)
     dma_bytes_copied = (dma_requested_words - __HAL_DMA_GET_COUNTER(&hdma_dcmi)) * 4U;
     __HAL_DCMI_ENABLE_IT(hdcmi, DCMI_IT_FRAME);
 
+    g_frame_captured = 1;
     notify_frame_rx(dma_bytes_copied);
 }

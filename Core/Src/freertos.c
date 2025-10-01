@@ -57,6 +57,18 @@ const osThreadAttr_t captureThread_attributes = {
   .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
+
+osThreadId_t frameTxThreadHandle;
+uint32_t frameTxThreadBuffer[ 128 ];
+osStaticThreadDef_t frameTxThreadControlBlock;
+const osThreadAttr_t frameTxThread_attributes = {
+  .name = "captureThread",
+  .cb_mem = &frameTxThreadControlBlock,
+  .cb_size = sizeof(frameTxThreadControlBlock),
+  .stack_mem = &frameTxThreadBuffer[0],
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -74,6 +86,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 extern void capture_thread_entry(void *argument);
+extern void tx_thread_entry(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -113,6 +126,7 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_THREADS */
   captureThreadHandle = osThreadNew(capture_thread_entry, NULL, &captureThread_attributes);
+  frameTxThreadHandle = osThreadNew(tx_thread_entry, NULL, &frameTxThread_attributes);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
