@@ -62,7 +62,7 @@ osThreadId_t frameTxThreadHandle;
 uint32_t frameTxThreadBuffer[ 128 ];
 osStaticThreadDef_t frameTxThreadControlBlock;
 const osThreadAttr_t frameTxThread_attributes = {
-  .name = "captureThread",
+  .name = "frameTxThread",
   .cb_mem = &frameTxThreadControlBlock,
   .cb_size = sizeof(frameTxThreadControlBlock),
   .stack_mem = &frameTxThreadBuffer[0],

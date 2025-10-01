@@ -92,11 +92,7 @@ const uint16_t ov5640_rgb565_reg_tbl[][2] =
     /* 1280x800, 15fps */
     /* input clock 24Mhz, PCLK 42Mhz */
     {0x3035, 0x41}, /* PLL */
-#ifndef CUSTOM
-    {0x3036, 0x69}, /* PLL */
-#else
-    {0x3036, 0x40}, /* PLL */
-#endif
+    {0x3036, 0xD2}, /* PLL */
     {0x3c07, 0x07}, /* lightmeter 1 threshold[7:0] */
     {0x3820, 0x46}, /* flip */
     {0x3821, 0x00}, /* mirror */
@@ -136,12 +132,7 @@ const uint16_t ov5640_rgb565_reg_tbl[][2] =
     {0x460b, 0x37},
     {0x460c, 0x20},
     {0x4837, 0x16}, /* MIPI global timing */
-    {0x3824, 0x04}, /* PCLK manual divider */
-#ifndef CUSTOM
-    {0x3824, 0x04}, /* PCLK manual divider */
-#else
-    {0x3824, 0x04}, /* PCLK manual divider */
-#endif
+    {0x3824, 0x0}, /* PCLK manual divider */
     {0x5001, 0xA3}, /* SDE on, scale on, UV average off, color matrix on, AWB on */
     {0x3503, 0x00}, /* AEC/AGC on */
 };
