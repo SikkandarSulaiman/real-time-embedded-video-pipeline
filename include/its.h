@@ -42,7 +42,6 @@ enum its_rx_cmd_e {
 	ITS_RX_CMD_WIFIACTIVE,
 	ITS_RX_CMD_THROUGHPUT_NOTIFY,
 	ITS_RX_CMD_BORDER_NOTIFY
-
 };
 
 struct its_rx_cb_evt_t {

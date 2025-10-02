@@ -420,7 +420,7 @@ class BLEWorker(QObject):
         self._txp_value = 20
         self._txp_min = -30
         self._txp_max = 20
-        self._rate_target_bps: float = 800_000.0  # 固定目标：800000 bps
+        self._rate_target_bps: float = 400_000.0  # 固定目标：800000 bps
         self._pid = SimplePID(kp=9e-6, ki=0.0, kd=1e-7, i_limit=0.5, out_limit=3.0)
 
         # 记录最近 RSSI

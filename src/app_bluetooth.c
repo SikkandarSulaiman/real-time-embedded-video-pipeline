@@ -20,6 +20,8 @@ LOG_MODULE_REGISTER(LOG_MODULE_NAME, LOG_LEVEL_INF);
 
 static const struct bt_le_conn_param *conn_param = BT_LE_CONN_PARAM(9, 9, 0, 400);
 
+#include "image_capture.h"
+#include "socket_client.h"
 
 struct client_state {
     uint8_t req_stream      : 1;
@@ -318,13 +320,12 @@ void its_rx_callback(struct its_rx_cb_evt_t *evt)
 
 
 
-
-
-
 static struct bt_its_cb its_cb = {
 	.ready_cb = its_ready_callback,
 	.rx_cb = its_rx_callback,
 };
+
+extern struct k_msgq img_chunk_tx_q;
 
 static void app_bt_thread_func(void)
 {
@@ -332,7 +333,7 @@ static void app_bt_thread_func(void)
 	struct app_bt_command app_cmd;
 	while (1) {
 		k_msgq_get(&msgq_its_rx_commands, &app_cmd, K_FOREVER);
-
+		
 		if(app_cmd.command == APP_BT_INT_ITS_RX_EVT) {
 			// Commands originating from the Image Transfer Service
 			switch (app_cmd.its_rx_event.command) {
@@ -342,36 +343,38 @@ static void app_bt_thread_func(void)
 						app_callback_take_picture();
 					}
 					break;
+
+
 				case ITS_RX_CMD_START_STREAM:
 					LOG_DBG("ITS RX CMD: Start Stream");
-					for(int i=0;i < 2; i++){
+					for(int i=0;i < 2; i++)
+					{
 						client_state_socket.req_stream_stop=1;
-						
-					if (app_callback_enable_stream) {
-						app_callback_enable_stream(true);
-					}}
+						if (app_callback_enable_stream) app_callback_enable_stream(true);
+					}
+					register_img_tx_client(&img_chunk_tx_q);
+					start_image_transfer();
 					break;
+				
 				case ITS_RX_CMD_STOP_STREAM:
-				LOG_DBG("ITS RX CMD: Stop stream");
-				if (app_callback_enable_stream) {
+					LOG_DBG("ITS RX CMD: Stop stream");
+					if (app_callback_enable_stream) {
 						app_callback_enable_stream(false);
 					}
-				set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
-                                       default_conn_handle, 20);
-            
-                int8_t txp_get = 0;
-                get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
-                                   default_conn_handle, &txp_get);
-                
-                LOG_INF("Fixed TXP = %d\n", txp_get);
-					
+					set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN, default_conn_handle, 20);
+						
+					int8_t txp_get = 0;
+					get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN, default_conn_handle, &txp_get);
+					LOG_INF("Fixed TXP = %d\n", txp_get);
 					break;
+
 				case ITS_RX_CMD_CHANGE_RESOLUTION:
 					LOG_DBG("ITS RX CMD: Change res");
 					if (app_callback_change_resolution) {
 						app_callback_change_resolution(app_cmd.its_rx_event.data[0]);
 					}
 					break;
+
 				case ITS_RX_CMD_CHANGE_PHY:
 					LOG_DBG("ITS RX CMD: Change phy (%i)", app_cmd.its_rx_event.data[0]);
 					err = bt_conn_le_phy_update(current_conn, (app_cmd.its_rx_event.data[0] == 1) ? BT_CONN_LE_PHY_PARAM_2M : BT_CONN_LE_PHY_PARAM_1M);
@@ -379,47 +382,40 @@ static void app_bt_thread_func(void)
 						LOG_ERR("Phy update request failed: %d",  err);
 					}
 					break;
+
 				case ITS_RX_CMD_SEND_BLE_PARAMS:
 					LOG_DBG("ITS RX CMD: Send ble params");
 					break;
-
+							
 				case ITS_RX_CMD_TXP: {
-                /* 期望 payload: int8 dBm（两补码） */
-                if (app_cmd.its_rx_event.len < 1) {
-                    LOG_WRN("ITS_RX_CMD_TXP: missing param");
-                    break;
-                }
-                // if (!current_conn || default_conn_handle == 0xFFFF) {
-                //     LOG_WRN("ITS_RX_CMD_TXP: no active connection handle");
-                //     break;
-                // }
-
-                int8_t req_dbm = (int8_t)app_cmd.its_rx_event.data[0];
-
-
-                /* 你指定的 printk 文案 */
-                printk("Adaptive Tx power selected = %d\n", req_dbm);
-
-                set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
-                                       default_conn_handle, req_dbm);
-              
-
-                int8_t txp_get = 0;
-                get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN,
-                                   default_conn_handle, &txp_get);
-                
-                printk("Real TXP = %d\n", txp_get);
-            
-                break;
-            }
-
-            case ITS_RX_CMD_WIFIONOFF: {
+					/* 期望 payload: int8 dBm（两补码） */
+					if (app_cmd.its_rx_event.len < 1) {
+						LOG_WRN("ITS_RX_CMD_TXP: missing param");
+						break;
+					}
+					// if (!current_conn || default_conn_handle == 0xFFFF) {
+					//     LOG_WRN("ITS_RX_CMD_TXP: no active connection handle");
+					//     break;
+					// }
+					
+					int8_t req_dbm = (int8_t)app_cmd.its_rx_event.data[0];
+					/* 你指定的 printk 文案 */
+					printk("Adaptive Tx power selected = %d\n", req_dbm);
+					set_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN, default_conn_handle, req_dbm);
+					
+					int8_t txp_get = 0;
+					get_tx_power(BT_HCI_VS_LL_HANDLE_TYPE_CONN, default_conn_handle, &txp_get);
+					printk("Real TXP = %d\n", txp_get);
+					break;
+				}
+									
+				case ITS_RX_CMD_WIFIONOFF: {
 					if (app_cmd.its_rx_event.len < 1) {
 						LOG_WRN("ITS_RX_CMD_WIFIONOFF: missing param");
 						break;
 					}
 					uint8_t v = app_cmd.its_rx_event.data[0];
-
+					
 					if (v == 0x01) {
 						LOG_INF("Wi-Fi: power on via wifi_cli_do_up()");
 						int r = wifi_cli_do_up();
@@ -436,64 +432,60 @@ static void app_bt_thread_func(void)
 					}
 					break;
 				}
-
-		case ITS_RX_CMD_WIFIACTIVE: {
-        uint8_t x = app_cmd.its_rx_event.data[0];
-        if (!client_state_socket.stream_active && x == 0x01) {
-        for (int i = 0; i < 2; i++) {
-            if (app_callback_enable_stream) {
-            app_callback_enable_stream(false);
-            client_state_socket.req_stream = 1;
-        }
-        
-            client_state_socket.req_stream = 1;}
-        printk("WIFI ACTIVE\n");
-            }
-			
-		if (client_state_socket.stream_active && x == 0x00) {
-             printk("WIFI INACTIVE\n");
-            client_state_socket.req_stream_stop = 1;
-        }
-			  
-
-			// case ITS_RX_CMD_BLEACTIVE: { }
-			// 	printk("BLE ACTIVE\n");
-
-			//    printk("BLE INACTIVE\n");
-		}
-	break;
-
-	
-		case ITS_RX_CMD_THROUGHPUT_NOTIFY: {
-			if (app_cmd.its_rx_event.len < 4) {
-				LOG_WRN("ITS_RX_CMD_THROUGHPUT_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
-				break;
-			}
-			float tp = read_le_f32(&app_cmd.its_rx_event.data[0]);
-			/* 按两位小数输出，例如 1200.00 */
-			// printk("THROUGHPUT = %.2f\n", tp);
-			LOG_INF("Throughput notify: %.2f", (double)tp);
-			break;
-		}
-
-		case ITS_RX_CMD_BORDER_NOTIFY: {
-			if (app_cmd.its_rx_event.len < 8) {
-				LOG_WRN("ITS_RX_CMD_BORDER_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
-				break;
-			}
-			float x = read_le_f32(&app_cmd.its_rx_event.data[0]);
-			float y = read_le_f32(&app_cmd.its_rx_event.data[4]);
-			/* 按两位小数输出，例如 (300.00, 400.00) */
-			// printk("BORDER = (%.2f, %.2f)\n", x, y);
-			LOG_INF("Border notify: (%.2f, %.2f)", (double)x, (double)y);
-			break;
-		}
-
-			
-				default:
-					LOG_ERR("CMD:Invalid command!");
+									
+				case ITS_RX_CMD_WIFIACTIVE: {
+					uint8_t x = app_cmd.its_rx_event.data[0];
+					if (!client_state_socket.stream_active && x == 0x01) {
+						for (int i = 0; i < 2; i++) {
+							if (app_callback_enable_stream) {
+								app_callback_enable_stream(false);
+								client_state_socket.req_stream = 1;
+							}
+							
+							client_state_socket.req_stream = 1;
+						}
+							printk("WIFI ACTIVE\n");
+					}
+						
+					if (client_state_socket.stream_active && x == 0x00) {
+						printk("WIFI INACTIVE\n");
+						client_state_socket.req_stream_stop = 1;
+					}
+					register_img_tx_client(&img_chunk_tx_q);
+					start_image_transfer();
 					break;
+				}
+											
+				case ITS_RX_CMD_THROUGHPUT_NOTIFY: {
+					if (app_cmd.its_rx_event.len < 4) {
+						LOG_WRN("ITS_RX_CMD_THROUGHPUT_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
+						break;
+					}
+					float tp = read_le_f32(&app_cmd.its_rx_event.data[0]);
+					/* 按两位小数输出，例如 1200.00 */
+					// printk("THROUGHPUT = %.2f\n", tp);
+					LOG_INF("Throughput notify: %.2f", (double)tp);
+					break;
+				}
+											
+				case ITS_RX_CMD_BORDER_NOTIFY: {
+					if (app_cmd.its_rx_event.len < 8) {
+						LOG_WRN("ITS_RX_CMD_BORDER_NOTIFY: payload too short (%u)", app_cmd.its_rx_event.len);
+						break;
+					}
+					float x = read_le_f32(&app_cmd.its_rx_event.data[0]);
+					float y = read_le_f32(&app_cmd.its_rx_event.data[4]);
+					/* 按两位小数输出，例如 (300.00, 400.00) */
+					// printk("BORDER = (%.2f, %.2f)\n", x, y);
+					LOG_INF("Border notify: (%.2f, %.2f)", (double)x, (double)y);
+					break;
+				}
+											
+				default:
+				LOG_ERR("CMD:Invalid command!");
+				break;
 			}
+										
 		} else {
 			switch (app_cmd.command) {
 				case APP_BT_INT_SCHEDULE_CONNECTED_CB:
@@ -501,28 +493,33 @@ static void app_bt_thread_func(void)
 						app_callback_connected();
 					}
 					break;
+
 				case APP_BT_INT_SCHEDULE_READY_CB:
 					if (app_callback_ready) {
 						app_callback_ready();
 					}
 					break;
+
 				case APP_BT_INT_SCHEDULE_DISCONNECTED_CB:
 					if (app_callback_disconnected) {
 						app_callback_disconnected();
 					}
 					break;
+
 				case APP_BT_INT_SCHEDULE_BLE_PARAMS_INFO_UPDATE:
 					err = bt_its_send_ble_params_info(&ble_params_info);	
 					if (err) {
 						LOG_ERR("Error sending ble params");
 					}
 					break;
+
 				default:
 					break;
 			}
 		}
 	}
 }
+
 
 int app_bt_init(const struct app_bt_cb *callbacks)
 {
