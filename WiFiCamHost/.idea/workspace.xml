@@ -142,6 +142,7 @@
       <updated>1756948515343</updated>
       <workItem from="1756948516919" duration="52757000" />
       <workItem from="1758895381011" duration="10404000" />
+      <workItem from="1759390356686" duration="1981000" />
     </task>
     <servers />
   </component>
@@ -162,6 +163,7 @@
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$Final.coverage" NAME="Final Coverage Results" MODIFIED="1758898585552" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/../receiver" />
     <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$wifiBLE.coverage" NAME="wifiBLE双接收端 Coverage Results" MODIFIED="1756953956314" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
+    <SUITE FILE_PATH="coverage/WiFiCamHost$Final.coverage" NAME="Final Coverage Results" MODIFIED="1759392625333" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$/../receiver" />
     <SUITE FILE_PATH="coverage/WiFi_Cam_Host_UDP_py$.coverage" NAME="实验 Coverage Results" MODIFIED="1758895413473" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
   </component>
 </project>
