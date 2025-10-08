@@ -9,17 +9,17 @@ extern TIM_HandleTypeDef htim2;
 void ov5640_hw_init(void)
 {
 	OV5640_LED(1);
-	osDelay(4000);
+	delay_ms(4000);
 	OV5640_LED(0);
-	osDelay(1000);
+	delay_ms(1000);
 	OV5640_LED(1);
 
 	HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
 
 	OV5640_PWDN(0);
-	osDelay(10);
+	delay_ms(10);
 	OV5640_RST(1);
-	osDelay(10);
+	delay_ms(10);
 }
 
 int32_t ov5640_write_i2c(uint16_t devaddr, uint16_t regaddr, uint8_t *data, uint16_t len)

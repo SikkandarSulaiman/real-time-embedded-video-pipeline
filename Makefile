@@ -90,7 +90,7 @@ app/utils/utils.c \
 app/utils/serial_log.c \
 app/cam/cam_hal.c \
 app/cam/capture_thread.c \
-app/cam/tx_thread.c \
+app/comm/tx_thread.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
 app/message/message.c \
@@ -176,6 +176,7 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include \
 -Iapp/utils \
 -Iapp/cam \
+-Iapp/comm \
 -Iapp/message
 
 

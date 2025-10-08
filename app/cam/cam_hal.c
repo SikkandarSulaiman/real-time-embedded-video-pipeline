@@ -21,6 +21,8 @@ void dcmi_init(void)
     hdcmi.Init.HSPolarity = DCMI_HSPOLARITY_LOW;
     hdcmi.Init.CaptureRate = DCMI_CR_ALL_FRAME;
     hdcmi.Init.ExtendedDataMode = DCMI_EXTEND_DATA_8B;
+    hdcmi.Init.JPEGMode = DCMI_JPEG_DISABLE;
+    HAL_DCMI_DeInit(&hdcmi);
     HAL_DCMI_Init(&hdcmi);
     
     __HAL_DCMI_ENABLE_IT(&hdcmi, DCMI_IT_LINE | DCMI_IT_FRAME);

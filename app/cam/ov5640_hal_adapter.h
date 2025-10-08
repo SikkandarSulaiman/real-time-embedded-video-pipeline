@@ -9,7 +9,7 @@
 #define INC_EDV_HAL_ADAPTER_H_
 
 #include "stm32h7xx_hal.h"
-
+#include "cmsis_os2.h"
 #include "core_cm7.h"
 
 #define SPI_SIGNAL_PIN          GPIO_PIN_5
@@ -42,7 +42,7 @@
                                 HAL_GPIO_WritePin(CAM_RST_PORT, CAM_RST_PIN, GPIO_PIN_RESET); \
                             }while(0)
  
-#define delay_ms            HAL_Delay
+#define delay_ms(x)         osDelay(x)                  
 
 void ov5640_hw_init(void);
 int32_t ov5640_write_i2c(uint16_t devaddr, uint16_t regaddr, uint8_t *data, uint16_t len);

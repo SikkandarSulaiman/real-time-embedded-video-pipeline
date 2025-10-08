@@ -27,10 +27,10 @@ static void put_capture_frame_msg(uint8_t buf_index);
 static void put_new_msg_with_id(MSG_ID_T msg_id);
 static void capture_timer_callback(void *argument);
 
-// #define JPEG_CAPTURE
+#define JPEG_CAPTURE 0
 #define IMG_RES_QVGA
 // #define IMG_RES_VGA
-#define LOW_FPS
+#define LOW_FPS 0
 #define CAPTURE_INTERVAL_MS 1000
 #define FRAME_BUFFER_SIZE  (41*1024) // 164KB
 #define CAPTURE_QUEUE_SIZE 8
@@ -59,6 +59,7 @@ static void capture_timer_callback(void *argument);
 __attribute__((section(".framebuffer"))) static uint32_t framebuffer[2][FRAME_BUFFER_SIZE];
 static osMessageQueueId_t capture_queue = NULL;
 static osTimerId_t capture_timer = NULL;
+static osTimerId_t fps_timer = NULL;
 typedef struct {
     uint8_t is_cmos_on : 1;
     uint8_t is_cmos_capturing : 1;
@@ -69,7 +70,7 @@ typedef struct {
     uint8_t tx_channel_active : 1;
     uint8_t reserved : 1;
     uint32_t last_cap_start_tick;
-    uint8_t frame_count;
+    uint32_t frame_count;
 } capture_state_t;
 static capture_state_t capture_state = {
     .is_cmos_on = 0,
@@ -95,11 +96,18 @@ void notify_frame_rx(uint32_t frame_size)
     }
 }
 
-// Timer callback function to send periodic capture commands
 static void capture_timer_callback(void *argument)
 {
     UNUSED(argument);
     capture_frame_default_buf();
+}
+
+static void fps_timer_callback(void *argument)
+{
+    UNUSED(argument);
+    static uint32_t last_frame_count = 0;
+    uprintf("FPS: %d\r\n", capture_state.frame_count - last_frame_count);
+    last_frame_count = capture_state.frame_count;
 }
 
 static void put_capture_frame_msg(uint8_t next_buf)
@@ -138,9 +146,9 @@ static void turn_off_cmos(void)
     OV5640_LED(0);
     ov5640_write_reg(0x4202, 0x0F);  // Stop streaming
     capture_state.is_cmos_capturing = 0;
-    osDelay(10);    
+    delay_ms(10);    
     ov5640_write_reg(0x3008, 0x42);  // Software standby
-    osDelay(10);
+    delay_ms(10);
     OV5640_PWDN(1);
     capture_state.is_cmos_on = 0;
 }
@@ -149,9 +157,9 @@ static void turn_on_cmos(void)
 {
     OV5640_LED(1);
     OV5640_PWDN(0);
-    osDelay(30);
+    delay_ms(30);
     ov5640_write_reg(0x3008, 0x02);  // Exit standby
-    osDelay(10);
+    delay_ms(10);
     ov5640_write_reg(0x4202, 0x00);  // Start streaming
     capture_state.is_cmos_capturing = 1;
     capture_state.is_cmos_on = 1;
@@ -174,7 +182,7 @@ void capture_thread_entry(void* argument)
 
     ov5640_rgb565_mode();
     ov5640_focus_init();
-#ifdef JPEG_CAPTURE
+#if JPEG_CAPTURE == 1
     ov5640_jpeg_mode();
 #endif
     ov5640_light_mode(0);
@@ -202,8 +210,17 @@ void capture_thread_entry(void* argument)
         uprintf("%s:%d, Failed to create capture timer\r\n", __func__, __LINE__);
         return;
     }
+
+    fps_timer = osTimerNew(fps_timer_callback, osTimerPeriodic, NULL, NULL);
+    if (capture_timer == NULL) {
+        uprintf("%s:%d, Failed to create capture timer\r\n", __func__, __LINE__);
+    } else {
+        (void)osTimerStart(fps_timer, 1000);
+    }
+
+    delay_ms(1000);
     
-#ifdef LOW_FPS
+#if LOW_FPS == 1
     start_periodic_capture();
 #else
     start_stream();

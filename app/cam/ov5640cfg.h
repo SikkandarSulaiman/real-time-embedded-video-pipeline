@@ -92,7 +92,7 @@ const uint16_t ov5640_rgb565_reg_tbl[][2] =
     /* 1280x800, 15fps */
     /* input clock 24Mhz, PCLK 42Mhz */
     {0x3035, 0x41}, /* PLL */
-    {0x3036, 0xD2}, /* PLL */
+    {0x3036, 0x89}, /* PLL */
     {0x3c07, 0x07}, /* lightmeter 1 threshold[7:0] */
     {0x3820, 0x46}, /* flip */
     {0x3821, 0x00}, /* mirror */
