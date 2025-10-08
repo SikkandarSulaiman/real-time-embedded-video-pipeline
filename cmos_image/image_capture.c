@@ -56,6 +56,8 @@ typedef struct {
 app_cam_image_data_t cam_img_data[2];
 uint8_t thread_error = 0U;
 uint8_t num_tx_clients = 0U;
+uint8_t stop_capture_flag = 0U;
+uint8_t remove_tx_client_flag = 0U;
 app_cam_image_t h_cam_image;
 img_thread_msg_t singleton_msg;
 img_tx_command_t singleton_tx_cmd;
@@ -64,6 +66,7 @@ K_SEM_DEFINE(spi_tx_cplt_sem, 0, 1);
 img_tx_client_t tx_clients[MAX_IMG_TX_CLIENTS];
 
 int start_image_transfer(void) {
+    stop_capture_flag = 0U;
     PUT_CMD_SELF(CAM_INIT_DOUBLE_BUFFER);
     return 0;
 }
@@ -128,16 +131,19 @@ static void img_capture_main(void) {
     uint8_t header_sent = 0U;
     img_thread_msg_t read_msg;
     static uint64_t last_time = 0U;
-    volatile uint8_t cap_fps = 0U;
+    volatile uint32_t frame_count = 0U;
+    double cap_fps = 0.0F;
 
     k_sleep(K_SECONDS(1));
 
 #if 1
     while(1) {
         uint64_t now = k_uptime_get();
-        if ((now - last_time) >= 1000) {
-            LOG_INF("Image transfer FPS: %d", cap_fps);
-            cap_fps = 0U;
+        uint64_t ticks = now - last_time;
+        if (ticks >= 1000) {
+            cap_fps = frame_count / (ticks / 1000.0F);
+            LOG_INF("Image transfer FPS: %.02f", cap_fps);
+            frame_count = 0U;
             last_time = now;
         }
 
@@ -216,9 +222,11 @@ static void img_capture_main(void) {
                     PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                 }
                 app_cam_reset_handle(&h_cam_image);
-                PUT_CMD_SELF(CAM_START_NEW_IMAGE);
+                if (remove_tx_client_flag) PUT_CMD_SELF(CAM_REMOVE_TX_CLIENT);
+                if (!stop_capture_flag) PUT_CMD_SELF(CAM_START_NEW_IMAGE);
                 header_sent = 0U;
-                cap_fps++;
+                frame_count++;
+
                 break;
 
             case CAM_GET_FULL_IMAGE:
@@ -230,15 +238,23 @@ static void img_capture_main(void) {
                     tx_clients[num_tx_clients].tx_client_msgq = read_msg.tx_client_msgq;
                     k_sem_init(&tx_clients[num_tx_clients].img_tx_complete_sem, 0, MAX_SEM_COUNT_PER_CLIENT);
                     num_tx_clients++;
+                    LOG_INF("Registered new image TX client, total clients: %d", num_tx_clients);
                 } else {
                     LOG_ERR("Max image TX clients reached");
                 }
                 break;
 
             case CAM_REMOVE_TX_CLIENT:
+                if (header_sent) {
+                    remove_tx_client_flag = 1;
+                    break;
+                }
                 if (num_tx_clients > 0) {
                     num_tx_clients--;
                     k_sem_reset(&tx_clients[num_tx_clients].img_tx_complete_sem);
+                    remove_tx_client_flag = 0U;
+                    if (num_tx_clients == 0) stop_capture_flag = 1U;
+                    LOG_INF("Removed an image TX client, remaining clients: %d", num_tx_clients);
                 } else {
                     LOG_ERR("No image TX clients to remove");
                 }

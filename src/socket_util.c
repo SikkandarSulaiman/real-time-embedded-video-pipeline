@@ -124,7 +124,7 @@ uint32_t cam_send(const void *buf, size_t len){
 	total_bytes_sent += len;
 	int now = k_uptime_get() / 1000;
 	if (now != last_print_time) {
-		LOG_INF("Throughput: %u bytes/sec", total_bytes_sent);
+		LOG_INF("Throughput: %.02f kbps", total_bytes_sent * 8 / 1000.0F);
 		total_bytes_sent = 0;
 		last_print_time = now;
 	}

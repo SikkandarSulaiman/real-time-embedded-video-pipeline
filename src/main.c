@@ -32,7 +32,8 @@ LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
 #include "image_capture.h"
 #include "socket_client.h"
 /* create a message queue and register it to image capture thread */
-K_MSGQ_DEFINE(img_chunk_tx_q, sizeof(img_tx_command_t), 8, 4);
+K_MSGQ_DEFINE(img_chunk_ble_tx_q, sizeof(img_tx_command_t), 8, 4);
+K_MSGQ_DEFINE(img_chunk_socket_tx_q, sizeof(img_tx_command_t), 8, 4);
 /* debug probe pins */
 const struct gpio_dt_spec p01 = GPIO_DT_SPEC_GET(DT_ALIAS(p01), gpios);
 const struct gpio_dt_spec p02 = GPIO_DT_SPEC_GET(DT_ALIAS(p02), gpios);
@@ -656,8 +657,7 @@ int main(void)
         // video_preview();
         // k_sleep(K_USEC(100)); // 需要时可打开降低占用
 
-        #if 0 // 0 for BLE, 1 for SOCKET
-		if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
+		if (k_msgq_get(&img_chunk_socket_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
 			err = 0;
             switch (img_tx_cmd.cmdtype) {
                 case IMG_TX_CMD_HEADER:
@@ -681,8 +681,8 @@ int main(void)
             }
             k_sem_give(img_tx_cmd.tx_complete_sem);
 		}
-        #else
-        if (k_msgq_get(&img_chunk_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
+
+        if (k_msgq_get(&img_chunk_ble_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
 			err = 0;
             switch (img_tx_cmd.cmdtype) {
                 case IMG_TX_CMD_HEADER:
@@ -702,7 +702,6 @@ int main(void)
             }
             k_sem_give(img_tx_cmd.tx_complete_sem);
 		}
-        #endif
 
     }
     return 0;

@@ -1,17 +1,12 @@
 # Build directories
 build/
-**/build/
-**/build/**
-build_1/
-**/build_1/
-**/build_1/**
-debug/
-**/debug/
-**/debug/**
+ns/
+
 
 # Python cache
 __pycache__/
 *.pyc
+debug_frame_rgb565.bin
 
 # IDE files
 .vscode/

@@ -325,7 +325,8 @@ static struct bt_its_cb its_cb = {
 	.rx_cb = its_rx_callback,
 };
 
-extern struct k_msgq img_chunk_tx_q;
+extern struct k_msgq img_chunk_ble_tx_q;
+extern struct k_msgq img_chunk_socket_tx_q;
 
 static void app_bt_thread_func(void)
 {
@@ -352,12 +353,13 @@ static void app_bt_thread_func(void)
 						client_state_socket.req_stream_stop=1;
 						if (app_callback_enable_stream) app_callback_enable_stream(true);
 					}
-					register_img_tx_client(&img_chunk_tx_q);
+					register_img_tx_client(&img_chunk_ble_tx_q);
 					start_image_transfer();
 					break;
 				
 				case ITS_RX_CMD_STOP_STREAM:
 					LOG_DBG("ITS RX CMD: Stop stream");
+					remove_img_tx_client(&img_chunk_ble_tx_q);
 					if (app_callback_enable_stream) {
 						app_callback_enable_stream(false);
 					}
@@ -445,14 +447,16 @@ static void app_bt_thread_func(void)
 							client_state_socket.req_stream = 1;
 						}
 							printk("WIFI ACTIVE\n");
+							register_img_tx_client(&img_chunk_socket_tx_q);
+							start_image_transfer();
 					}
 						
-					if (client_state_socket.stream_active && x == 0x00) {
-						printk("WIFI INACTIVE\n");
+					if (x == 0x00) {
 						client_state_socket.req_stream_stop = 1;
+						remove_img_tx_client(&img_chunk_socket_tx_q);
+						client_state_socket.req_stream_stop = 1;
+						printk("WIFI INACTIVE\n");
 					}
-					register_img_tx_client(&img_chunk_tx_q);
-					start_image_transfer();
 					break;
 				}
 											
