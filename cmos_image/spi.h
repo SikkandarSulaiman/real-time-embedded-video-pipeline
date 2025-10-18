@@ -3,17 +3,15 @@
 
 #include <stdint.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 
-typedef struct {
-    const struct device *spi_dev;
-    struct gpio_dt_spec slave_ready;
-    struct gpio_dt_spec spi_cs;
-    struct spi_config *p_spi_cfg;
-} app_spi_master_t;
+typedef enum {
+    SPI_CMOS_HANDLE,
+    MAX_SPI_HANDLES
+} spi_handle_t;
 
-int app_spi_open(app_spi_master_t *hspim);
-int app_spi_read(app_spi_master_t *hspim, uint8_t *rx_buf, uint32_t len, void *cb);
-void app_spi_close(app_spi_master_t *hspim);
+int app_spi_read_async_sem(spi_handle_t hspim, uint8_t *rx_buf, uint16_t len, struct k_sem *rx_cplt_sem);
+int app_spi_write_async_sem(spi_handle_t hspim, uint8_t *tx_buf, uint16_t len, struct k_sem *tx_cplt_sem);
 
 #endif /* __APP_SPI_H__ */

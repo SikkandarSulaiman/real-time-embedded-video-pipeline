@@ -18,6 +18,7 @@ from PyQt5.QtGui import *
 from PyQt5.QtWidgets import *
 import math
 from datetime import datetime
+import numpy as np
 
 # ====== 严格模式开关 ======
 STRICT_MODE = False
@@ -36,6 +37,28 @@ IMG_INFO_CHAR_UUID = "6e400004-b5a3-f393-e0a9-e50e24dcca3e"   # 帧长度信息�
 
 def _has_jpeg_markers(buf: bytes) -> bool:
     return len(buf) >= 4 and buf[:2] == b"\xFF\xD8" and buf[-2:] == b"\xFF\xD9"
+
+def _is_qvga_rgb565(buf: bytes) -> bool:
+    """Check if buffer contains QVGA RGB565 data (320x240x2 = 153600 bytes)"""
+    return len(buf) == 320 * 240 * 2
+
+def _rgb565_to_rgb888(rgb565_data: bytes) -> np.ndarray:
+    """Convert RGB565 raw data to RGB888 numpy array for QVGA (320x240)"""
+    if len(rgb565_data) != 320 * 240 * 2:
+        raise ValueError(f"Expected 153600 bytes for QVGA RGB565, got {len(rgb565_data)}")
+    
+    # Convert bytes to uint16 array (little endian)
+    rgb565_array = np.frombuffer(rgb565_data, dtype=np.uint16)
+    
+    # Extract RGB components from RGB565 format
+    # RGB565: RRRRR GGGGGG BBBBB
+    r = ((rgb565_array >> 11) & 0x1F) << 3  # 5 bits -> 8 bits
+    g = ((rgb565_array >> 5) & 0x3F) << 2   # 6 bits -> 8 bits  
+    b = (rgb565_array & 0x1F) << 3          # 5 bits -> 8 bits
+    
+    # Create RGB888 array and reshape to image dimensions
+    rgb888 = np.stack([r, g, b], axis=-1).astype(np.uint8)
+    return rgb888.reshape(240, 320, 3)  # QVGA: 320x240
 
 # ============== 自适应等比显示的 Label ==============
 class AspectRatioLabel(QLabel):
@@ -314,8 +337,12 @@ class ArducamMegaCameraDataProcess:
         ctype = command[2]
         payload = command[7:-2] if len(command) >= 9 else b""
         if ctype == 0x01:
-            # 宽松：不检查 JPEG SOI/EOI，直接尝试保存/显示
-            return self._on_jpeg(len(payload), payload)
+            # Check if it's RGB565 or JPEG data
+            if _is_qvga_rgb565(payload):
+                return self._on_rgb565(len(payload), payload)
+            else:
+                # Fallback to JPEG handling for backward compatibility
+                return self._on_jpeg(len(payload), payload)
         elif ctype == 0x02:
             try:
                 info = payload.decode("utf-8", errors="ignore")
@@ -336,7 +363,35 @@ class ArducamMegaCameraDataProcess:
         self._frames_accum += 1
         now = time.time()
         dt = now - self._t0
-        msg = f"FrameSize: {size} Bytes"
+        msg = f"FrameSize: {size} Bytes (JPEG)"
+        if dt >= 1.0:
+            fps = self._frames_accum / dt
+            kbps = (self._bytes_accum * 8) / 1024.0 / dt
+            msg += f" | FPS: {fps:.2f} | Throughput: {kbps:.2f} kbps"
+            self._t0 = now
+            self._bytes_accum = 0
+            self._frames_accum = 0
+        return msg
+
+    def _on_rgb565(self, size: int, buf: bytes):
+        # Process RGB565 data and save as image
+        try:
+            # Convert RGB565 to RGB888
+            rgb888_array = _rgb565_to_rgb888(buf)
+            
+            # Create PIL Image from numpy array
+            img = Image.fromarray(rgb888_array, 'RGB')
+            img.save("img.jpg", "JPEG")
+        except Exception as e:
+            # If conversion fails, save raw data for debugging
+            with open("raw_rgb565.bin", "wb") as f:
+                f.write(buf)
+
+        self._bytes_accum += size
+        self._frames_accum += 1
+        now = time.time()
+        dt = now - self._t0
+        msg = f"FrameSize: {size} Bytes (RGB565 QVGA)"
         if dt >= 1.0:
             fps = self._frames_accum / dt
             kbps = (self._bytes_accum * 8) / 1024.0 / dt
@@ -717,7 +772,12 @@ class BLEWorker(QObject):
 
                 if self._write_pos >= self._frame_expected:
                     frame_bytes = bytes(self._frame_buf[:self._write_pos])
-                    if not (STRICT_MODE and not _has_jpeg_markers(frame_bytes)):
+                    # Accept frame if it's valid RGB565 QVGA or valid JPEG (when STRICT_MODE is enabled)
+                    is_valid = True
+                    if STRICT_MODE:
+                        is_valid = _is_qvga_rgb565(frame_bytes) or _has_jpeg_markers(frame_bytes)
+                    
+                    if is_valid:
                         self._frames_in_window += 1
                         self.frame.emit(frame_bytes)
                     # 复位
@@ -911,13 +971,10 @@ class WifiCamHostGUI(QMainWindow):
         lbox.setSpacing(6)
 
         self.log_text = QPlainTextEdit(
-            # "严格模式：收到长度且 JPEG 含 SOI/EOI 才显示。\n"
-            # "通过 BLE 命令控制推流：\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
-            # "TXP control：固定目标 800000 bps，每秒发送 0x07 <desired_txp>\n"
-            # "RSSI：连接后每秒读取一次并显示在右侧。\n"
-            # "Logging：点击 Start/Stop 将日志保存到桌面。\n"
-            "Hello World!\n"
-
+            "RGB565/JPEG Image Receiver Ready!\n"
+            "Supports QVGA RGB565 (320x240, 153600 bytes) and JPEG formats.\n"
+            "BLE Commands: 0x09 0x01 -> Wi-Fi Active, 0x02 0x01 -> BLE Active\n"
+            "TXP Control: Auto-adjusts transmission power for 800 kbps target\n\n"
         )
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(180)
@@ -1055,17 +1112,36 @@ class WifiCamHostGUI(QMainWindow):
         self.btn_txp.blockSignals(False)
         self.lbl_rssi.setText("RSSI: — dBm")
 
-    def _on_ble_frame(self, jpeg_bytes: bytes):
+    def _on_ble_frame(self, frame_bytes: bytes):
         try:
-            pm = QPixmap()
-            if pm.loadFromData(jpeg_bytes):
+            # Check if it's RGB565 QVGA data
+            if _is_qvga_rgb565(frame_bytes):
+                # Convert RGB565 to RGB888 and create QPixmap
+                rgb888_array = _rgb565_to_rgb888(frame_bytes)
+                height, width, channel = rgb888_array.shape
+                bytes_per_line = 3 * width
+                q_image = QImage(rgb888_array.data, width, height, bytes_per_line, QImage.Format_RGB888)
+                pm = QPixmap.fromImage(q_image)
                 self.video_label.setPixmap(pm)
+                
+                # Also save as JPEG for compatibility
+                img = Image.fromarray(rgb888_array, 'RGB')
+                img.save("img.jpg", "JPEG")
+                
             else:
-                with open("img.jpg", "wb") as f:
-                    f.write(jpeg_bytes)
-                self.video_label.setPixmap(QPixmap("img.jpg"))
+                # Handle as JPEG (backward compatibility)
+                pm = QPixmap()
+                if pm.loadFromData(frame_bytes):
+                    self.video_label.setPixmap(pm)
+                else:
+                    with open("img.jpg", "wb") as f:
+                        f.write(frame_bytes)
+                    self.video_label.setPixmap(QPixmap("img.jpg"))
         except Exception as e:
             self._log(f"[BLE][Frame][ERR] {e}")
+            # Fallback: save raw data for debugging
+            with open("debug_frame.bin", "wb") as f:
+                f.write(frame_bytes)
 
     def _on_wifi_connect_clicked(self):
         ip, port = self.target_server

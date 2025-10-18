@@ -25,7 +25,6 @@ typedef struct {
     uint32_t frame_size;
     uint32_t recvd_size;
     uint32_t buffer_size;
-    void *protocol;
     app_cam_internals_t *internals;
 } app_cam_image_t;
 

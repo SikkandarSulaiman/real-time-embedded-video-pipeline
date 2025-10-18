@@ -610,6 +610,9 @@ int main(void)
     net_util_set_callback(socket_rx_callback);
     k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
 
+    k_sleep(K_SECONDS(20));
+    start_image_transfer();
+
     img_tx_command_t img_tx_cmd;
 
     while (1) {

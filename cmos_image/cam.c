@@ -7,9 +7,10 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(app_cam, LOG_LEVEL_INF);
 
-// #define GUARD
 #define FRAME_SIZE_BYTES 3
 #define CHUNK_SIZE_BYTES (4 * 1024)
+
+K_SEM_DEFINE(rx_cplt_sem, 0, 1);
 
 static inline bool is_initialized(app_cam_image_t *cam_img) {
     app_cam_internals_t *internals = (app_cam_internals_t*)cam_img->internals;
@@ -42,7 +43,6 @@ static bool validate_pp_buffers(app_cam_internals_t *internals, uint8_t *pp1_buf
 }
 
 int app_cam_init(app_cam_image_t *cam_img, uint8_t *rx_buf1, uint8_t *rx_buf2, uint32_t buf_capacity) {
-    int ret;
     app_cam_internals_t *internals;
 
     cam_img->data = rx_buf1;
@@ -73,20 +73,6 @@ int app_cam_init(app_cam_image_t *cam_img, uint8_t *rx_buf1, uint8_t *rx_buf2, u
         return -EINVAL;
     }
 
-    cam_img->protocol = k_malloc(sizeof(app_spi_master_t));
-    if (NULL == cam_img->protocol) {
-        k_free(cam_img->internals);
-        LOG_ERR("Failed to allocate memory for SPI handle");
-        return -ENOMEM;
-    }
-
-    ret = app_spi_open((app_spi_master_t*)cam_img->protocol);
-    if (ret < 0) {
-        k_free(cam_img->protocol);
-        LOG_ERR("Failed to init SPI protocol %d", ret);
-        return ret;
-    }
-
     internals->is_initialized = true;
     LOG_DBG("Cam module initialized successfully");
     return 0;
@@ -101,14 +87,13 @@ int app_cam_recv_frame_size(app_cam_image_t *cam_img) {
         return -EPERM;
     }
 
-    err = app_spi_read((app_spi_master_t*)cam_img->protocol, rx_frame_data, FRAME_SIZE_BYTES, NULL);
+    err = app_spi_read_async_sem(SPI_CMOS_HANDLE, rx_frame_data, FRAME_SIZE_BYTES, &rx_cplt_sem);
     if (err < 0) {
-        LOG_ERR("SPI frame size error: %d", err);
+        LOG_ERR("SPI frame size receive error: %d", err);
         return err;
-	} else {
-		LOG_DBG("SPI RX: %02X, %02X, %02X", rx_frame_data[0], rx_frame_data[1], rx_frame_data[2]);
+    } else {
+        k_sem_take(&rx_cplt_sem, K_FOREVER);
     }
-
     frame_size = (rx_frame_data[0] << 16) | (rx_frame_data[1] << 8) | rx_frame_data[2];
     LOG_DBG("Frame size: %d bytes", frame_size);
 
@@ -145,18 +130,12 @@ int app_cam_recv_next_chunk(app_cam_image_t *cam_img, uint16_t *chunk_len, void 
         chunk = cam_img->data + cam_img->recvd_size;
     }
 
-#ifdef GUARD
-    if (internals->chunk_count == 0) {
-        chunk[0] = 0xFF;
-        chunk[1] = 0xAA;
-        chunk += 2;
-    }
-#endif
-
-    err = app_spi_read((app_spi_master_t*)cam_img->protocol, chunk, txn_len, cb);
+    err = app_spi_read_async_sem(SPI_CMOS_HANDLE, chunk, txn_len, &rx_cplt_sem);
     if (err < 0) {
         LOG_ERR("SPI chunk receive error: %d", err);
         return err;
+    } else {
+        k_sem_take(&rx_cplt_sem, K_FOREVER);
     }
 
     if (internals->is_pp_enabled) {
@@ -166,12 +145,7 @@ int app_cam_recv_next_chunk(app_cam_image_t *cam_img, uint16_t *chunk_len, void 
     internals->chunk_count++;
     cam_img->recvd_size += txn_len;
     cam_img->xfer_state = (cam_img->recvd_size < cam_img->frame_size) ? CAM_IMG_STATE_PROGRESS : CAM_IMG_STATE_COMPLETE;
-#ifdef GUARD
-    if (cam_img->xfer_state != CAM_IMG_STATE_PROGRESS) {
-        chunk[txn_len] = 0xFF;
-        chunk[txn_len + 1] = 0xBB;
-    }
-#endif
+
     LOG_DBG("Received %d bytes, total received: %d, remaining: %d", txn_len, cam_img->recvd_size, cam_img->frame_size - cam_img->recvd_size);
     if (chunk_len) *chunk_len = txn_len;
 
@@ -216,10 +190,6 @@ void app_cam_deinit(app_cam_image_t *cam_img) {
 
     if (NULL == cam_img) {
         return;
-    }
-
-    if (cam_img->protocol) {
-        app_spi_close((app_spi_master_t*)cam_img->protocol);
     }
 
     app_cam_reset_handle(cam_img);

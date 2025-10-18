@@ -1,7 +1,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(image_thread, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(image_thread, LOG_LEVEL_DBG);
 
 #include "image_capture.h"
 #include "cam.h"
@@ -62,7 +62,6 @@ app_cam_image_t h_cam_image;
 img_thread_msg_t singleton_msg;
 img_tx_command_t singleton_tx_cmd;
 K_MSGQ_DEFINE(img_thread_cmds, sizeof(img_thread_msg_t), 8, 4);
-K_SEM_DEFINE(spi_tx_cplt_sem, 0, 1);
 img_tx_client_t tx_clients[MAX_IMG_TX_CLIENTS];
 
 int start_image_transfer(void) {
@@ -118,10 +117,6 @@ static void send_image_data_to_tx_client(uint16_t chunk_count) {
             k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
         }
     }
-}
-
-void spi_tx_callback(const struct device *dev, int result, void *data) {
-    k_sem_give(&spi_tx_cplt_sem);
 }
 
 extern const struct gpio_dt_spec p02;
@@ -196,8 +191,7 @@ static void img_capture_main(void) {
                     PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                 }
                 gpio_pin_toggle_dt(&p02);
-                app_cam_recv_next_chunk(&h_cam_image, NULL, spi_tx_callback);
-                k_sem_take(&spi_tx_cplt_sem, K_FOREVER);
+                app_cam_recv_next_chunk(&h_cam_image, NULL, NULL);
                 gpio_pin_toggle_dt(&p02);
                 LOG_DBG("Rxd chunk: %d, size: %d bytes", chunk_count, cam_img_data[(chunk_count) & 1].len);
                 if (h_cam_image.xfer_state != CAM_IMG_STATE_PROGRESS) {
