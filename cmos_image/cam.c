@@ -5,7 +5,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(app_cam, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(app_cam, LOG_LEVEL_DBG);
 
 #define FRAME_SIZE_BYTES 3
 #define CHUNK_SIZE_BYTES (4 * 1024)
@@ -87,7 +87,7 @@ int app_cam_recv_frame_size(app_cam_image_t *cam_img) {
         return -EPERM;
     }
 
-    err = app_spi_read_async_sem(SPI_CMOS_HANDLE, rx_frame_data, FRAME_SIZE_BYTES, &rx_cplt_sem);
+    err = app_spi_read_sync_sem(SPI_CMOS_HANDLE, rx_frame_data, FRAME_SIZE_BYTES, &rx_cplt_sem);
     if (err < 0) {
         LOG_ERR("SPI frame size receive error: %d", err);
         return err;
@@ -130,7 +130,7 @@ int app_cam_recv_next_chunk(app_cam_image_t *cam_img, uint16_t *chunk_len, void 
         chunk = cam_img->data + cam_img->recvd_size;
     }
 
-    err = app_spi_read_async_sem(SPI_CMOS_HANDLE, chunk, txn_len, &rx_cplt_sem);
+    err = app_spi_read_sync_sem(SPI_CMOS_HANDLE, chunk, txn_len, &rx_cplt_sem);
     if (err < 0) {
         LOG_ERR("SPI chunk receive error: %d", err);
         return err;
@@ -148,6 +148,13 @@ int app_cam_recv_next_chunk(app_cam_image_t *cam_img, uint16_t *chunk_len, void 
 
     LOG_DBG("Received %d bytes, total received: %d, remaining: %d", txn_len, cam_img->recvd_size, cam_img->frame_size - cam_img->recvd_size);
     if (chunk_len) *chunk_len = txn_len;
+
+    // struct k_sem *tx_cplt_sem;
+    // if (CAM_IMG_STATE_COMPLETE == cam_img->xfer_state) {
+    //     uint8_t ack[16] = {0xFF, 0xAA, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xBB};
+    //     app_spi_write_sync_sem(SPI_CMOS_HANDLE, ack, sizeof(ack), &tx_cplt_sem);
+    //     k_sem_take(&tx_cplt_sem, K_FOREVER);
+    // }
 
     return 0;
 }

@@ -51,7 +51,7 @@ static int spi_read_internal(app_spi_master_t *hspim, uint8_t *rx_buf, uint32_t 
 static int spi_write_internal(app_spi_master_t *hspim, uint8_t *tx_buf, uint32_t len, void *cb);
 static void spi_deinit_internal(app_spi_master_t *hspim);
 
-int app_spi_read_async_sem(spi_handle_t hspim, uint8_t *rx_buf, uint16_t len, struct k_sem *rx_cplt_sem) {
+int app_spi_read_sync_sem(spi_handle_t hspim, uint8_t *rx_buf, uint16_t len, struct k_sem *rx_cplt_sem) {
     spi_comm_cmd_t spi_cmd = {
         .buf = rx_buf,
         .len = len,
@@ -68,7 +68,7 @@ int app_spi_read_async_sem(spi_handle_t hspim, uint8_t *rx_buf, uint16_t len, st
     return 0;
 }
 
-int app_spi_write_async_sem(spi_handle_t hspim, uint8_t *tx_buf, uint16_t len, struct k_sem *tx_cplt_sem) {
+int app_spi_write_sync_sem(spi_handle_t hspim, uint8_t *tx_buf, uint16_t len, struct k_sem *tx_cplt_sem) {
     spi_comm_cmd_t spi_cmd = {
         .buf = tx_buf,
         .len = len,
@@ -226,13 +226,13 @@ static void spi_comm_main(void) {
 
         if (spi_cmd.read) {
             ret = spi_read_internal(&hspim[spi_cmd.handle], spi_cmd.buf, spi_cmd.len, NULL);
-            k_sem_give(spi_cmd.notify_sem);
+            if (spi_cmd.notify_sem) k_sem_give(spi_cmd.notify_sem);
             if (ret < 0) {
                 LOG_ERR("SPI handle %d read failed: %d", spi_cmd.handle, ret);
             }
         } else {
             ret = spi_write_internal(&hspim[spi_cmd.handle], spi_cmd.buf, spi_cmd.len, NULL);
-            k_sem_give(spi_cmd.notify_sem);
+            if (spi_cmd.notify_sem) k_sem_give(spi_cmd.notify_sem);
             if (ret < 0) {
                 LOG_ERR("SPI handle %d write failed: %d", spi_cmd.handle, ret);
             }

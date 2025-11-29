@@ -9,7 +9,8 @@
  */
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
+// LOG_MODULE_REGISTER(WiFiCam, CONFIG_LOG_DEFAULT_LEVEL);
+LOG_MODULE_REGISTER(WiFiCam, LOG_LEVEL_DBG);
 
 #if defined(CLOCK_FEATURE_HFCLK_DIVIDE_PRESENT) || NRF_CLOCK_HAS_HFCLK192M
 #include <nrfx_clock.h>
@@ -111,151 +112,9 @@ static void client_request_stream_start_stop(struct client_state *state, bool st
 static int  client_check_start_request(struct client_state *state);
 static int  client_check_stop_request(struct client_state *state);
 
-/* ========== 仅 Wi-Fi 使用：Ping-Pong 双缓冲 =========
-   - 两块固定缓存严格交替
-   - 生产者：pp2_try_fill 负责把源数据尽可能写入当前写块，写满就翻转并标记 ready
-   - 消费者：pp2_try_send_socket 负责把 ready 的读块发出去，发完清空并翻转
-*/
-#define PP_CHUNK_SZ  4096  /* 每块缓存大小，可根据协议改为 1024/1460/4096 等 (Size of each buffer block, can be changed to 1024/1460/4096 etc. according to protocol) */
-typedef struct {
-    uint8_t  buf[2][PP_CHUNK_SZ];
-    uint16_t len[2];     /* 每块已写入的有效长度 (Valid length written in each block) */
-    uint8_t  ready[2];   /* 0=空闲, 1=待发送 (0=idle, 1=ready to send) */
-    uint8_t  rd;         /* 当前读块索引 (Current read block index) */
-    uint8_t  wr;         /* 当前写块索引 (Current write block index) */
-} ppbuf2_t;
-
-/* 仅为 Socket 保留一套 ping-pong 双缓冲与帧状态 (Only reserve a set of ping-pong double buffers and frame state for Socket) */
-static ppbuf2_t s_pp_sock;
-static ppbuf2_t s_pp_ble;
-static size_t   s_img_pos_sock = 0;
-static size_t   s_img_pos_ble = 0;
-
-static inline void pp2_init(ppbuf2_t *q) {
-    q->len[0] = q->len[1] = 0;
-    q->ready[0] = q->ready[1] = 0;
-    q->rd = 0;
-    q->wr = 0;
-}
-
-/* === 调试：随时打印 ping-pong 状态（放在全局变量定义之后，避免未声明引用） === (Debug: Print ping-pong state at any time, placed after global variable definitions to avoid undeclared references) */
-static inline void pp2_dump_state(const char *tag, const ppbuf2_t *q)
-{
-    LOG_DBG("[%s] rd=%u wr=%u | len[0]=%u rdy[0]=%u | len[1]=%u rdy[1]=%u | s_img_pos=%u/%u",
-            tag, q->rd, q->wr,
-            (unsigned)q->len[0], (unsigned)q->ready[0],
-            (unsigned)q->len[1], (unsigned)q->ready[1],
-            (unsigned)s_img_pos_sock, (unsigned)FIXED_IMAGE_SIZE);
-}
-
-/* 生产者：尽可能把 src 拷入当前写块；如果两块都待发（写不进），返回 0 (Producer: Try to copy src into the current write block; if both blocks are pending (cannot write), return 0) */
-/* 生产者：尽可能把 src 拷入当前写块；如果两块都待发（写不进），返回 0（不再 warn） (Producer: Try to copy src into the current write block; if both blocks are pending (cannot write), return 0 (no more warnings)) */
-static size_t pp2_try_fill(ppbuf2_t *q, const uint8_t *src, size_t len)
-{
-    size_t total = 0;
-
-    while (len > 0) {
-    /* 两块都 ready：背压，静默返回，让消费者去清 (Both blocks are ready: backpressure, return silently, let consumer clear) */
-        if (q->ready[0] && q->ready[1]) {
-            return total;  /* 不再打印 WR blocked 警告 (No longer print WR blocked warning) */
-        }
-    /* 当前写块如果已标 ready，切到另一块 (If the current write block is marked ready, switch to the other block) */
-        if (q->ready[q->wr]) {
-            q->wr ^= 1;
-            continue;
-        }
-
-        size_t cur  = q->len[q->wr];
-        size_t room = PP_CHUNK_SZ - cur;
-        if (room == 0) {
-            q->ready[q->wr] = 1;   /* 填满 => 标 ready 并换块 (Filled => mark ready and switch block) */
-            q->wr ^= 1;
-            continue;
-        }
-
-    /* 限制一次只写“当前写块剩余空间”，避免一口气把两块都顶满 (Limit writing to the remaining space of the current write block at a time to avoid filling both blocks at once) */
-        size_t chunk = (len < room) ? len : room;
-        memcpy(&q->buf[q->wr][cur], src, chunk);
-        q->len[q->wr] += chunk;
-
-        src  += chunk;
-        len  -= chunk;
-        total += chunk;
-
-        if (q->len[q->wr] >= PP_CHUNK_SZ) {
-            q->ready[q->wr] = 1;
-            q->wr ^= 1;
-        }
-    }
-    return total;
-}
-
-
-/* 消费者：如果有 ready 块就发送；成功后清空并翻转读指针。返回本次发送字节数。 (Consumer: If there is a ready block, send it; after success, clear and flip the read pointer. Returns the number of bytes sent this time.) */
-static size_t pp2_try_send_socket(ppbuf2_t *q)
-{
-    if (!q->ready[q->rd]) return 0;
-
-    const uint8_t *p = q->buf[q->rd];
-    int n = q->len[q->rd];
-
-    int left = n;
-    while (left >= 1024) {
-        cam_send(p, 1024);
-        p    += 1024;
-        left -= 1024;
-    }
-    if (left > 0) {
-        cam_send(p, left);
-    }
-
-    // /* 关键：给网络栈一点时间处理已提交的数据 (Key: Give the network stack some time to process the submitted data) */
-    // k_yield(); /* 或者 k_sleep(K_MSEC(0)); (Or k_sleep(K_MSEC(0));) */
-
-    q->ready[q->rd] = 0;
-    q->len[q->rd]   = 0;
-    q->rd ^= 1;
-
-    counted_bytes_sent += n;
-    return (size_t)n;
-}
-
-/* BLE 消费者：把 ready 的块整块交给 BLE 层发送（底层会自动按 MTU 切片） (BLE Consumer: Send the entire ready block to the BLE layer, the underlying layer will automatically slice according to MTU) */
-static size_t pp2_try_send_ble(ppbuf2_t *q)
-{
-    if (!q->ready[q->rd]) {
-        return 0;
-    }
-
-    const uint8_t *p = q->buf[q->rd];
-    int n = q->len[q->rd];
-
-    app_bt_send_picture_data(p, n);   /* 内部已自动切片 (Slicing is done automatically inside) */
-
-    q->ready[q->rd] = 0;
-    q->len[q->rd]   = 0;
-    q->rd ^= 1;
-
-    counted_bytes_sent += n;
-    return (size_t)n;
-}
-
-
-static inline bool pp2_all_empty(const ppbuf2_t *q) {
-    return (q->ready[0] == 0 && q->len[0] == 0) &&
-           (q->ready[1] == 0 && q->len[1] == 0);
-}
-
-static inline void start_new_frame_sock(void) {
-    pp2_init(&s_pp_sock);
-    s_img_pos_sock = 0;
-    pp2_dump_state("FRAME-RESET", &s_pp_sock);
-}
-
 /* ========== 发送函数 ========= */
 static inline void cam_send_picture_data_socket(const uint8_t *data, int length)
 {
-    /* 目前仅在 pp2_try_send_socket 内累加统计，这里保留给 BLE 共用场景 (Currently only accumulated in pp2_try_send_socket, reserved here for BLE shared scenarios) */
     counted_bytes_sent += length;
     while (length >= 1024) {
         cam_send(data, 1024);
@@ -437,155 +296,6 @@ void socket_rx_callback(uint8_t *data, uint16_t len)
     register_app_command(&app_cmd_socket);
 }
 
-void video_preview(void)
-{
-    static bool inited = false;
-    static bool s_sock_frame_open = false; 
-    static bool s_ble_frame_open = false; /* 本帧帧头是否已发 (Whether the frame header for this frame has been sent) */
-
-    if (!inited) {
-        pp2_init(&s_pp_sock);
-        pp2_init(&s_pp_ble);
-        s_img_pos_sock   = 0;
-        s_img_pos_ble   = 0;
-        s_sock_frame_open = false;
-        s_ble_frame_open = false;
-        inited = true;
-    }
-
-
-            /* ===== Socket：是否需要开新帧 ===== */
-    if (client_check_start_request(&client_state_ble)) {
-        /* 准备开始一帧：先清 ping-pong & 位置，再等下面发帧头 (Prepare to start a frame: first clear ping-pong & position, then wait to send frame header below) */;
-        s_ble_frame_open = false;
-    }
-
-    
-    if (client_check_start_request(&client_state_socket)) {
-
-        s_sock_frame_open = false;
-    }
-
-/* 若流处于 active 但本帧还没开，则发帧头+长度 */
-if (client_state_ble.stream_active && !s_ble_frame_open) {
-    pp2_init(&s_pp_ble);
-    s_img_pos_ble = 0;
-
-   app_bt_send_picture_header(FIXED_IMAGE_SIZE);
-    s_ble_frame_open = true;
-    // k_yield();
-}
-
-/* 若流处于 active 但本帧还没开，则发帧头+长度 */
-if (client_state_socket.stream_active && !s_sock_frame_open) {
-    /* <<< 新增：每次开帧都清状态，保证能从 0 开始写 >>> */
-    pp2_init(&s_pp_sock);
-    s_img_pos_sock = 0;
-
-    socket_head_and_tail[2] = 0x01;
-    cam_send(&socket_head_and_tail[0], 3);
-    uint32_t len_le = FIXED_IMAGE_SIZE;   /* PC 若按网络序，请改 htonl (If PC uses network byte order, change to htonl) */
-    cam_send((uint8_t *)&len_le, 4);
-    s_sock_frame_open = true;
-    // k_yield();
-}
-
-
-  
-
-    /* ===== 先生产：只有“本帧已开启”时才去填数据 ===== */
-    if (client_state_socket.stream_active && s_sock_frame_open &&
-        (s_img_pos_sock < FIXED_IMAGE_SIZE)) {
-
-        size_t remain = FIXED_IMAGE_SIZE - s_img_pos_sock;
-        size_t wrote  = pp2_try_fill(&s_pp_sock, &fixed_image_data[s_img_pos_sock], remain);
-        s_img_pos_sock += wrote;
-
-    /* 帧末：最后一个未满块也要 flush 成 ready (At the end of the frame: the last unfilled block also needs to be flushed to ready) */
-        if (s_img_pos_sock >= FIXED_IMAGE_SIZE) {
-            uint8_t cur = s_pp_sock.wr;
-            if (s_pp_sock.len[cur] > 0 && !s_pp_sock.ready[cur]) {
-                s_pp_sock.ready[cur] = 1;
-            }
-        }
-    /* 如果 wrote 为 0，说明两块都 ready，等待下一轮消费者清空即可 (If wrote is 0, it means both blocks are ready, just wait for the next round for the consumer to clear) */
-    }
-
-
-        /* ===== 先生产：只有“本帧已开启”时才去填数据 ===== */
-    if (client_state_ble.stream_active && s_ble_frame_open &&
-        (s_img_pos_ble < FIXED_IMAGE_SIZE)) {
-
-        size_t remain = FIXED_IMAGE_SIZE - s_img_pos_ble;
-        size_t wrote  = pp2_try_fill(&s_pp_ble, &fixed_image_data[s_img_pos_ble], remain);
-        s_img_pos_ble += wrote;
-
-    /* 帧末：最后一个未满块也要 flush 成 ready (At the end of the frame: the last unfilled block also needs to be flushed to ready) */
-        if (s_img_pos_ble >= FIXED_IMAGE_SIZE) {
-            uint8_t cur = s_pp_ble.wr;
-            if (s_pp_ble.len[cur] > 0 && !s_pp_ble.ready[cur]) {
-                s_pp_ble.ready[cur] = 1;
-            }
-        }
-    /* 如果 wrote 为 0，说明两块都 ready，等待下一轮消费者清空即可 (If wrote is 0, it means both blocks are ready, just wait for the next round for the consumer to clear) */
-    }
-    /* ===== 后消费：把 ready 块全部发掉 ===== (After production: send all ready blocks) */
-    if (client_state_socket.stream_active && s_sock_frame_open) {
-        pp2_try_send_socket(&s_pp_sock); 
-        
-    }
-
-    /* 发送 ready 块 —— BLE (Send ready blocks - BLE) */
-if (client_state_ble.stream_active && s_ble_frame_open) {
-    pp2_try_send_ble(&s_pp_ble);   // 不用 while 循环
-}
-
-    
-    
-    if (client_state_ble.stream_active &&
-    s_ble_frame_open &&
-    (s_img_pos_ble >= FIXED_IMAGE_SIZE) &&
-    pp2_all_empty(&s_pp_ble)) {
-
-
-    s_ble_frame_open = false;
-
-    // if (client_state_ble.req_stream_stop) {
-    //     client_check_stop_request(&client_state_ble);  // 单帧模式 (Single frame mode)
-    // } else {
-    //     pp2_init(&s_pp_ble);                           // 连续推流：复位生产侧 (Continuous streaming: reset producer side)
-    //     s_img_pos_ble = 0;
-    //     // 下一轮会在 "!s_ble_frame_open" 分支里重新发帧头 (Next round will resend frame header in "!s_ble_frame_open" branch)
-    // }
-}
-
-
-
-    /* ===== 帧尾：当本帧数据已写完 且 两块都空，发送帧尾 ===== (Frame end: when all frame data is written and both blocks are empty, send frame tail) */
-    if (client_state_socket.stream_active &&
-        s_sock_frame_open &&
-        (s_img_pos_sock >= FIXED_IMAGE_SIZE) &&
-        pp2_all_empty(&s_pp_sock)) {
-
-    cam_send(&socket_head_and_tail[3], 2); /* 0xFF,0xBB 帧尾 (0xFF,0xBB frame tail) */
-    s_sock_frame_open = false;            /* 结束本帧 (End this frame) */
-
-    // if (client_state_socket.req_stream_stop) {
-    //     /* 单帧/STOP：真正停流 (Single frame/STOP: actually stop streaming) */
-    //     client_check_stop_request(&client_state_socket);
-    // } else {
-    //     /* 连续推流：下一帧由上面的逻辑自动开启（下一轮会发帧头） (Continuous streaming: next frame will be automatically started by above logic, next round will send frame header) */
-    //     /* 此处不立即发帧头，给 PC/网络栈一点喘息，更稳 (Do not send frame header immediately here, give PC/network stack a break, more stable) */
-    // }
-    }
-
-    // /* 兜底：处理外部停流 (Fallback: handle external stream stop) */
-    client_check_stop_request(&client_state_ble);
-    client_check_stop_request(&client_state_socket);
-}
-
-
-
 
 /* ========== main ========= */
 int main(void)
@@ -610,8 +320,8 @@ int main(void)
     net_util_set_callback(socket_rx_callback);
     k_timer_start(&m_timer_count_bytes, K_MSEC(1000), K_MSEC(1000));
 
-    k_sleep(K_SECONDS(20));
-    start_image_transfer();
+    // k_sleep(K_SECONDS(15));
+    // start_image_transfer();
 
     img_tx_command_t img_tx_cmd;
 
@@ -656,9 +366,6 @@ int main(void)
                 break;
             }
         }
-
-        // video_preview();
-        // k_sleep(K_USEC(100)); // 需要时可打开降低占用
 
 		if (k_msgq_get(&img_chunk_socket_tx_q, &img_tx_cmd, K_MSEC(1)) == 0) {
 			err = 0;
