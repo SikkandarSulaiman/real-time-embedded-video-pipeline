@@ -1,7 +1,21 @@
-# Build directories
+# Build directories and west workspace
+.west/
 build/
 ns/
-
+nRF_radio/build/
+nRF_radio/ns/
+nRF_radio/.west/
+nRF_radio/zephyr/
+nRF_radio/modules/
+nRF_radio/bootloader/
+nRF_radio/CMakeFiles/
+nRF_radio/cmake_install.cmake
+nRF_radio/CMakeCache.txt
+nRF_radio/Makefile
+nRF_radio/*.hex
+nRF_radio/*.bin
+nRF_radio/*.elf
+nRF_radio/*.map
 
 # Python cache
 __pycache__/

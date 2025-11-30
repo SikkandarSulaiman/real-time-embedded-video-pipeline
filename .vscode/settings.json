@@ -8,6 +8,6 @@
         "wifi_cli.h": "c"
     },
     "nrf-connect.applications": [
-        "${workspaceFolder}"
+        "${workspaceFolder}\\nRF_radio"
     ]
 }

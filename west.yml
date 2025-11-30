@@ -1,0 +1,14 @@
+manifest:
+  self:
+    path: nRF_radio
+
+  remotes:
+    - name: nrfconnect
+      url-base: https://github.com/nrfconnect
+
+  projects:
+    - name: nrf
+      remote: nrfconnect
+      repo-path: sdk-nrf
+      revision: v2.8.0
+      import: true
