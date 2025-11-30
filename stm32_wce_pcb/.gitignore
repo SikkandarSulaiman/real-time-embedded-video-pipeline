@@ -1,0 +1,51 @@
+# STM32CubeMX and FreeRTOS typical .gitignore
+# Build output
+*.o
+*.obj
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+*.d
+*.log
+*.dep
+*.exe
+*.out
+*.a
+*.lib
+*.pyc
+*.pyo
+*.class
+*.suo
+*.idb
+*.pdb
+*.ipch
+*.aps
+*.ncb
+*.user
+*.sdf
+*.opensdf
+*.swp
+*.bak
+*.tmp
+*.DS_Store
+*.vscode/
+# CubeMX generated files
+# *.ioc
+# IDE folders
+/.settings/
+/.idea/
+/.vscode/
+# Keil
+*.uvoptx
+*.uvprojx
+*.bak
+# STM32CubeIDE
+*.launches
+*.mxproject
+*.cproject
+*.project
+# Other
+Thumbs.db
+dumps/
