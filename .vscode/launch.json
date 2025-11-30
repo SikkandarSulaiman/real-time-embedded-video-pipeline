@@ -2,18 +2,29 @@
 	"version": "0.2.0",
 	"configurations": [
 		{
-			"type": "nrf-connect",
-			"request": "launch",
-			"name": "Launch 7002debug",
-			"config": "c:/Users/Gary/Desktop/BLEvideo/nrf70-wifi-ble-image-transfer-demo/ncs_wifi_ble_camera/7002debug",
-			"runToEntryPoint": "main"
+            "name": "Debug with J-Link",
+            "cwd": "${workspaceFolder}\\stm32_wce_pcb",
+            "request": "launch",
+            "type": "cortex-debug",
+            "runToEntryPoint": "main",
+            "servertype": "jlink",
+            "device": "STM32H743AI",
+            "interface": "swd",
+            "serverpath": "C:\\Program Files\\SEGGER\\JLink_V794i\\JLinkGDBServerCL.exe",
+            "gdbPath": "C:\\Program Files (x86)\\Arm GNU Toolchain arm-none-eabi\\14.2 rel1\\bin\\arm-none-eabi-gdb.exe",
+            "executable": "${workspaceFolder}\\stm32_wce_pcb\\build\\wce_core_freertos.elf",
+            "showDevDebugOutput": "parsed",
+            "preLaunchTask": "STM32: Build",
+            // "postDebugTask": "postDebug"
 		},
 		{
-			"type": "nrf-connect",
+			"name": "Python: Run Receiver",
+			"type": "debugpy",
 			"request": "launch",
-			"name": "Launch WiFi_BLE_Video_Transfer/build",
-			"config": "/Users/gary/Desktop/dissertation/WiFi-BLE/WiFi_BLE_Video_Transfer/build",
-			"runToEntryPoint": "main"
+			"program": "${workspaceFolder}/receiver_v2/main_modular.py",
+			"console": "integratedTerminal",
+			"cwd": "${workspaceFolder}/receiver_v2",
+			"justMyCode": true
 		}
 	]
 }

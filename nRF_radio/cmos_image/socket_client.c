@@ -8,7 +8,7 @@ LOG_MODULE_REGISTER(socket_client, LOG_LEVEL_INF);
 
 int sock;
 int tcp_sock;
-volatile uint32_t rxbuf = 0;
+uint32_t rxbuf = 0;
 uint32_t g_frame_size = 0;
 uint8_t g_pkt_count = 0;
 uint8_t g_pkt_num = 0;
@@ -93,7 +93,7 @@ int udp_client_init(void)
     }
 
     // Get current send buffer size
-    getsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndbuf, optlen);
+    getsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndbuf, &optlen);
     LOG_INF("UDP socket send buffer size: %d bytes", sndbuf);
 
     // Set send buffer size to max (e.g., 65536 bytes)
@@ -102,7 +102,7 @@ int udp_client_init(void)
     LOG_INF("UDP socket send buffer size set to: %d bytes", sndbuf);
 
     // Verify send buffer size
-    getsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndbuf, optlen);
+    getsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndbuf, &optlen);
     LOG_INF("UDP socket send buffer size after setting: %d bytes", sndbuf);
 
     server_addr.sin_family = AF_INET;

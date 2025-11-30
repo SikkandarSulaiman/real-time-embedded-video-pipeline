@@ -17,13 +17,23 @@ nRF_radio/*.bin
 nRF_radio/*.elf
 nRF_radio/*.map
 
+# STM32 build artifacts
+stm32_wce_pcb/build/
+stm32_wce_pcb/*.elf
+stm32_wce_pcb/*.bin
+stm32_wce_pcb/*.hex
+stm32_wce_pcb/*.map
+stm32_wce_pcb/*.list
+
 # Python cache
 __pycache__/
 *.pyc
 debug_frame_rgb565.bin
 
 # IDE files
-.vscode/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/launch.json
 .idea/
 
 # OS generated files
