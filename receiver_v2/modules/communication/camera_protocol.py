@@ -5,6 +5,7 @@ Handles camera data processing and protocol parsing for different data types.
 """
 
 import time
+import configparser
 from io import BytesIO
 from PIL import Image
 
@@ -26,10 +27,17 @@ class CameraDataProcessor:
         self._frames_accum = 0
         self._t0 = time.time()
         self.image_processor = ImageProcessor()
+        
+        # Load image format from config
+        config = configparser.ConfigParser()
+        config.read('config.ini')
+        self.image_format = config.get('DEFAULT', 'ImageFormat', fallback='RGB565').upper()
+        if self.image_format not in ['RGB565', 'JPEG']:
+            self.image_format = 'RGB565'
 
     def process_command(self, command: bytes) -> str:
         """
-        Process camera command/frame data.
+        Process camera command/frame data based on configured image format.
         
         Args:
             command: Raw command bytes from camera
@@ -50,8 +58,11 @@ class CameraDataProcessor:
         
         # Process based on frame type
         if frame_type == 0x01:
-            # RGB565 image data
-            return self._process_rgb565_frame(len(payload), payload)
+            # Image data - process based on configured format
+            if self.image_format == 'JPEG':
+                return self._process_jpeg_frame(len(payload), payload)
+            else:  # RGB565
+                return self._process_rgb565_frame(len(payload), payload)
         elif frame_type == 0x02:
             # Camera info/status data
             try:
@@ -64,7 +75,7 @@ class CameraDataProcessor:
 
     def _process_rgb565_frame(self, size: int, data: bytes) -> str:
         """
-        Process RGB565 frame data.
+        Process RGB565 frame data (display directly without JPEG conversion).
         
         Args:
             size: Frame size in bytes
@@ -82,25 +93,71 @@ class CameraDataProcessor:
         
         if not self.image_processor.is_valid_rgb565_size(data):
             return f"Invalid RGB565 data: {len(data)} bytes (expected {expected_size})"
+
+        # Update statistics (RGB565 is displayed directly without conversion)
+        self._bytes_accum += size
+        self._frames_accum += 1
         
-        # Convert and save RGB565 data
+        # Generate status message with throughput stats
+        return self._generate_status_message(size, width, height)
+
+    def _process_jpeg_frame(self, size: int, data: bytes) -> str:
+        """
+        Process JPEG frame data.
+        
+        Args:
+            size: Frame size in bytes
+            data: JPEG frame data
+            
+        Returns:
+            str: Processing result message
+        """
+        # Validate JPEG markers
+        if not self.image_processor.has_jpeg_markers(data):
+            return f"Invalid JPEG markers in frame of {size} bytes"
+        
+        # Save JPEG data directly
         try:
-            # Convert RGB565 to RGB888
-            rgb888_array = self.image_processor.rgb565_to_rgb888(data, width, height)
-            
-            # Save as JPEG using PIL
-            image = Image.fromarray(rgb888_array, 'RGB')
-            image.save("img.jpg", "JPEG")
-            
+            Image.open(BytesIO(data)).save("img.jpg", "JPEG")
         except Exception as e:
-            return f"RGB565 conversion error: {e}"
+            return f"JPEG processing error: {e}"
 
         # Update statistics
         self._bytes_accum += size
         self._frames_accum += 1
         
         # Generate status message with throughput stats
-        return self._generate_status_message(size, width, height)
+        return self._generate_status_message_jpeg(size)
+
+    def _generate_status_message_jpeg(self, size: int) -> str:
+        """
+        Generate status message for JPEG with throughput statistics.
+        
+        Args:
+            size: Frame size in bytes
+            
+        Returns:
+            str: Status message with optional throughput stats
+        """
+        now = time.time()
+        dt = now - self._t0
+        
+        base_msg = f"JPEG FrameSize: {size} Bytes"
+        
+        # Add throughput stats if enough time has passed
+        if dt >= 1.0:
+            fps = self._frames_accum / dt
+            kbps = (self._bytes_accum * 8) / 1024.0 / dt
+            throughput_msg = f" | FPS: {fps:.2f} | Throughput: {kbps:.2f} kbps"
+            
+            # Reset statistics
+            self._t0 = now
+            self._bytes_accum = 0
+            self._frames_accum = 0
+            
+            return base_msg + throughput_msg
+        
+        return base_msg
 
     def _generate_status_message(self, size: int, width: int, height: int) -> str:
         """

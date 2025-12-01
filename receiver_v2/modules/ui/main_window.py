@@ -24,6 +24,7 @@ from ..config import image_config
 from ..config import DEBUG_FRAME_FILENAME
 from ..core.image_processing import ImageProcessor
 from ..communication.udp_client import SocketClient
+from ..communication.tcp_client import TcpClient
 from ..communication.ble_client import BLEWorker, BLE_AVAILABLE
 from ..communication.camera_protocol import CameraDataProcessor
 from ..ui.components import AspectRatioLabel
@@ -57,6 +58,16 @@ class WifiCamHostGUI(QMainWindow):
         target_ip = self.config.get('DEFAULT', 'TargetIP', fallback='192.168.1.1')
         target_port = int(self.config.get('DEFAULT', 'TargetPort', fallback='60010'))
         self.target_server = (target_ip, target_port)
+        
+        # Load image format from config
+        self.image_format = self.config.get('DEFAULT', 'ImageFormat', fallback='RGB565').upper()
+        if self.image_format not in ['RGB565', 'JPEG']:
+            self.image_format = 'RGB565'
+        
+        # Load WiFi protocol from config
+        self.wifi_protocol = self.config.get('DEFAULT', 'WiFiProtocol', fallback='TCP').upper()
+        if self.wifi_protocol not in ['TCP', 'UDP']:
+            self.wifi_protocol = 'TCP'
 
         # Initialize components
         self.client: Optional[SocketClient] = None
@@ -254,9 +265,12 @@ class WifiCamHostGUI(QMainWindow):
         width, height = image_config.dimensions
         expected_size = image_config.expected_rgb565_size
         
+        format_msg = "RGB565" if self.image_format == 'RGB565' else "JPEG"
+        protocol_msg = self.wifi_protocol
         self.log_text = QPlainTextEdit(
-            f"WiFi/BLE Camera Host v{__version__} - RGB565 Image Receiver Ready!\n"
-            f"Expected RGB565 format: {width}x{height} ({expected_size} bytes)\n"
+            f"WiFi/BLE Camera Host v{__version__} - {format_msg} Image Receiver Ready!\n"
+            f"Image Format: {format_msg} | WiFi Protocol: {protocol_msg}\n"
+            f"Expected size: {expected_size} bytes (RGB565: {width}x{height})\n"
             "BLE commands to control streaming:\n  0x09 0x01 -> Wi-Fi Active\n  0x02 0x01 -> BLE Active\n"
             "TXP control: Fixed target 400000 bps, sends 0x07 <desired_txp> every second\n"
             "RSSI: Read once per second after connection and displayed on the right.\n"
@@ -407,17 +421,60 @@ class WifiCamHostGUI(QMainWindow):
         self.btn_txp.blockSignals(False)
         self.lbl_rssi.setText("RSSI: — dBm")
 
-    def _on_ble_frame(self, rgb565_bytes: bytes) -> None:
-        """Handle received BLE frame."""
+    def _on_ble_frame(self, frame_bytes: bytes) -> None:
+        """Handle received BLE frame based on configured image format."""
+        try:
+            # Save raw frame for debugging
+            with open(DEBUG_FRAME_FILENAME, "wb") as f:
+                f.write(frame_bytes)
+
+            # Display based on configured image format
+            if self.image_format == 'JPEG':
+                self._display_jpeg_frame(frame_bytes)
+            else:  # RGB565
+                self._display_rgb565_frame(frame_bytes)
+
+        except Exception as e:
+            self._log(f"[BLE][Frame][ERR] {e}")
+
+    def _display_jpeg_frame(self, jpeg_bytes: bytes) -> None:
+        """Display JPEG frame directly."""
+        try:
+            # Load JPEG from bytes
+            image = Image.open(BytesIO(jpeg_bytes))
+            
+            # Convert to RGB if necessary (handle RGBA, grayscale, etc.)
+            if image.mode != 'RGB':
+                image = image.convert('RGB')
+            
+            # Save for potential debugging/reuse
+            image.save("img.jpg", "JPEG")
+            
+            # Convert PIL Image to QPixmap
+            import io
+            with io.BytesIO() as output:
+                image.save(output, format="PPM")
+                data = output.getvalue()
+            
+            pm = QPixmap()
+            pm.loadFromData(data, "PPM")
+            
+            if not pm.isNull():
+                self.video_label.setPixmap(pm)
+                self._log(f"[BLE][JPEG] Displayed {len(jpeg_bytes)} bytes ({image.width}x{image.height})")
+            else:
+                self._log(f"[BLE][JPEG][ERR] Failed to load JPEG pixmap")
+                
+        except Exception as e:
+            self._log(f"[BLE][JPEG][ERR] {e}")
+
+    def _display_rgb565_frame(self, rgb565_bytes: bytes) -> None:
+        """Display RGB565 frame directly without JPEG conversion."""
         try:
             # Validate RGB565 data size
             if not ImageProcessor.is_valid_rgb565_size(rgb565_bytes):
-                self._log(f"[BLE][Frame][ERR] Invalid RGB565 size: {len(rgb565_bytes)} bytes")
+                self._log(f"[BLE][RGB565][ERR] Invalid RGB565 size: {len(rgb565_bytes)} bytes")
                 return
-
-            # Save raw frame for debugging
-            with open(DEBUG_FRAME_FILENAME, "wb") as f:
-                f.write(rgb565_bytes)
 
             # Convert RGB565 to RGB888
             rgb888_array = ImageProcessor.rgb565_to_rgb888(rgb565_bytes)
@@ -431,14 +488,12 @@ class WifiCamHostGUI(QMainWindow):
             pm = QPixmap.fromImage(qimage)
             if not pm.isNull():
                 self.video_label.setPixmap(pm)
+                self._log(f"[BLE][RGB565] Displayed {len(rgb565_bytes)} bytes ({width}x{height})")
             else:
-                # Fallback: save as file and load
-                image = Image.fromarray(rgb888_array, 'RGB')
-                image.save("img.jpg", "JPEG")
-                self.video_label.setPixmap(QPixmap("img.jpg"))
+                self._log(f"[BLE][RGB565][ERR] Failed to create QPixmap from QImage")
 
         except Exception as e:
-            self._log(f"[BLE][Frame][ERR] {e}")
+            self._log(f"[BLE][RGB565][ERR] {e}")
 
     def _on_send_bbox_clicked(self) -> None:
         """Send bounding box coordinates."""
@@ -471,19 +526,38 @@ class WifiCamHostGUI(QMainWindow):
             pass
 
         self.socket_thread = QThread()
-        self.client = SocketClient(ip, port, local_port=60000)
+        
+        # Create appropriate client based on configured protocol
+        if self.wifi_protocol == 'TCP':
+            self.client = TcpClient(ip, port, local_port=60000)
+            protocol_msg = "TCP"
+            # Connect error signal for TCP client
+            if hasattr(self.client, 'connection_error'):
+                self.client.connection_error.connect(self._on_tcp_connection_error)
+        else:
+            self.client = SocketClient(ip, port, local_port=60000)
+            protocol_msg = "UDP"
+        
         self.client.moveToThread(self.socket_thread)
         
         self.socket_thread.started.connect(self.client.run)
         self.client.command_receiving_signal.connect(self._on_udp_frame)
         
         self.socket_thread.start()
-        self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
+        
+        if self.wifi_protocol == 'TCP':
+            self._log(f"[Wi-Fi] Connecting TCP to {ip}:{port}")
+        else:
+            self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
         
         try:
             self.client.send_command("55 0F AA")
         except Exception:
             pass
+
+    def _on_tcp_connection_error(self, error_msg: str) -> None:
+        """Handle TCP connection errors."""
+        self._log(f"[Wi-Fi][TCP][ERR] {error_msg}")
 
     def _on_wifi_disconnect_clicked(self) -> None:
         """Handle WiFi disconnect button click."""

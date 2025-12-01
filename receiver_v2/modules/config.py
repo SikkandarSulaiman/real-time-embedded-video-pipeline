@@ -12,6 +12,8 @@ STRICT_MODE = False
 # ====== RGB565 Image Configuration ======
 RGB565_WIDTH = 320   # Default RGB565 image width
 RGB565_HEIGHT = 240  # Default RGB565 image height
+IMAGE_FORMAT = "RGB565"  # Default image format: "RGB565" or "JPEG"
+
 
 # ====== BLE Constants ======
 SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca3e"
@@ -19,10 +21,11 @@ RX_CHAR_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca3e"   # Write characteristic
 TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca3e"   # Image fragment notification
 IMG_INFO_CHAR_UUID = "6e400004-b5a3-f393-e0a9-e50e24dcca3e"   # Frame length info (optional)
 
-# ====== UDP Communication Constants ======
+# ====== WiFi Communication Constants ======
 DEFAULT_CAM_ADDRESS = '192.168.1.1'
 DEFAULT_CAM_PORT = 60010
 DEFAULT_LOCAL_PORT = 60000
+WIFI_PROTOCOL = "TCP"  # Default WiFi protocol: "TCP" or "UDP"
 UDP_BUFFER_SIZE = 65535
 
 # ====== Frame Processing Constants ======
