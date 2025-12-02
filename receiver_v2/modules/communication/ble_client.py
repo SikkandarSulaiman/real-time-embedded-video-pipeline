@@ -260,12 +260,17 @@ class BLEWorker(QObject):
 
     async def _communication_loop(self, client: BleakClient) -> None:
         """Main communication loop with statistics and control."""
+        last_stats_time = time.monotonic()
+        
         while not self._stop_evt.is_set() and client.is_connected:
-            await asyncio.sleep(0.2)
-            
+            # Check for stats update every iteration (minimal overhead)
             now = time.monotonic()
             if (now - self._win_t0) >= self._print_every:
                 await self._process_statistics_window(client, now)
+                last_stats_time = now
+            
+            # Yield control briefly to prevent blocking
+            await asyncio.sleep(0.001)
 
     async def _process_statistics_window(self, client: BleakClient, now: float) -> None:
         """Process statistics window and perform control actions."""
@@ -302,13 +307,16 @@ class BLEWorker(QObject):
         self._reset_window(now)
 
     async def _read_rssi(self, client: BleakClient) -> None:
-        """Read RSSI value if supported."""
+        """Read RSSI value if supported (non-blocking with timeout)."""
         try:
             if hasattr(client, "get_rssi"):
-                rssi = await client.get_rssi()
+                # Use timeout to prevent blocking if device is slow
+                rssi = await asyncio.wait_for(client.get_rssi(), timeout=0.1)
                 if isinstance(rssi, int):
                     self.rssi.emit(rssi)
                     self.log.emit(f"[BLE][RSSI] {rssi} dBm")
+        except asyncio.TimeoutError:
+            pass  # Skip if RSSI read times out
         except Exception as e:
             self.log.emit(f"[BLE][RSSI][ERR] {e}")
 
@@ -324,13 +332,14 @@ class BLEWorker(QObject):
         """Send throughput report to device (0x0A command)."""
         try:
             tp_payload = struct.pack('<f', float(kbps))
-            await client.write_gatt_char(RX_CHAR_UUID, bytes([0x0A]) + tp_payload, response=True)
+            # Use response=False for non-blocking send - faster throughput
+            await client.write_gatt_char(RX_CHAR_UUID, bytes([0x0A]) + tp_payload, response=False)
             self.log.emit(f"[BLE][ITS] THROUGHPUT sent: {kbps:.2f} kbps")
         except Exception as e:
             self.log.emit(f"[BLE][ITS][THROUGHPUT][ERR] {e}")
 
     async def _update_txp_control(self, client: BleakClient, rate_bps: float, seconds: float) -> None:
-        """Update transmission power control."""
+        """Update transmission power control (non-blocking)."""
         target = self._rate_target_bps
         meas_bps = self._ewma_rate_bps if self._ewma_rate_bps is not None else rate_bps
         err = target - meas_bps
@@ -341,7 +350,8 @@ class BLEWorker(QObject):
         
         try:
             # payload = bytes([0x07, self._txp_value & 0xFF])
-            # await client.write_gatt_char(RX_CHAR_UUID, payload, response=True)
+            # Use response=False for non-blocking write
+            # await client.write_gatt_char(RX_CHAR_UUID, payload, response=False)
             self.log.emit(f"target={target / 1000:.0f} kbps -> txp={self._txp_value}")
         except Exception as e:
             self.log.emit(f"[BLE][TXP][ERR] {e}")
@@ -454,10 +464,17 @@ class BLEWorker(QObject):
                 if self._write_pos >= self._frame_expected:
                     frame_bytes = bytes(self._frame_buf[:self._write_pos])
                     
-                    # Validate RGB565 data size instead of JPEG markers
-                    if not (STRICT_MODE and not ImageProcessor.is_valid_rgb565_size(frame_bytes)):
+                    # Skip validation in hot path for speed - trust network delivery
+                    # Validation adds ~5-10ms overhead per frame
+                    if not STRICT_MODE:
+                        # Fast path: emit immediately
                         self._frames_in_window += 1
                         self.frame.emit(frame_bytes)
+                    else:
+                        # Strict mode: validate (slower but safer)
+                        if ImageProcessor.is_valid_rgb565_size(frame_bytes):
+                            self._frames_in_window += 1
+                            self.frame.emit(frame_bytes)
                     
                     # Reset frame assembly
                     self._frame_expected = 0

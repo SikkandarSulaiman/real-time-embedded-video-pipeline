@@ -6,25 +6,22 @@ Handles UDP communication with camera devices.
 
 import socket
 from typing import Optional
-from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QMessageBox
 
+from .base_socket_client import BaseSocketClient
 from ..config import (
     DEFAULT_CAM_ADDRESS, DEFAULT_CAM_PORT, DEFAULT_LOCAL_PORT,
     UDP_BUFFER_SIZE, MAX_FRAME_SIZE, BUFFER_CLEANUP_THRESHOLD, BUFFER_CLEANUP_SIZE
 )
 
 
-class SocketClient(QObject):
+class UdpClient(BaseSocketClient):
     """
     UDP socket client for communication with camera devices.
     
     Handles frame reception using delimiter-based parsing (FF AA ... FF BB).
     Non-strict mode allows cross-packet frame assembly.
     """
-    
-    command_receiving_signal = pyqtSignal(bytes)
-    stop_signal = pyqtSignal()
 
     def __init__(self, cam_address: str = DEFAULT_CAM_ADDRESS, 
                  cam_port: int = DEFAULT_CAM_PORT, 
@@ -37,10 +34,7 @@ class SocketClient(QObject):
             cam_port: Camera UDP port
             local_port: Local UDP port to bind to
         """
-        super().__init__()
-        self.cam_address = cam_address
-        self.cam_port = cam_port
-        self.local_port = local_port
+        super().__init__(cam_address, cam_port, local_port)
         self.buffer_size = UDP_BUFFER_SIZE
 
         self.pc_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -49,7 +43,6 @@ class SocketClient(QObject):
         self.pc_socket.settimeout(0.3)
 
         self.running = True
-        self.stop_signal.connect(self.stop)
 
         # Non-strict: buffer-based frame parsing with start/end delimiters
         self._buf = bytearray()
@@ -148,5 +141,6 @@ class SocketClient(QObject):
             'cam_port': self.cam_port,
             'local_port': self.local_port,
             'running': self.running,
-            'buffer_size': len(self._buf) if hasattr(self, '_buf') else 0
+            'buffer_size': len(self._buf) if hasattr(self, '_buf') else 0,
+            'protocol': 'UDP (Delimiter-based)'
         }

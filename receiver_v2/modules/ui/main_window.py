@@ -9,7 +9,6 @@ import sys
 import configparser
 from datetime import datetime
 from typing import Optional
-from io import BytesIO
 
 from PIL import Image
 from PyQt5.QtCore import QThread, Qt
@@ -23,10 +22,10 @@ from PyQt5.QtWidgets import (
 from ..config import image_config
 from ..config import DEBUG_FRAME_FILENAME
 from ..core.image_processing import ImageProcessor
-from ..communication.udp_client import SocketClient
+from ..communication.base_socket_client import BaseSocketClient
+from ..communication.udp_client import UdpClient
 from ..communication.tcp_client import TcpClient
 from ..communication.ble_client import BLEWorker, BLE_AVAILABLE
-from ..communication.camera_protocol import CameraDataProcessor
 from ..ui.components import AspectRatioLabel
 from ..services.logging_service import LoggingService
 from .. import __version__
@@ -70,11 +69,10 @@ class WifiCamHostGUI(QMainWindow):
             self.wifi_protocol = 'TCP'
 
         # Initialize components
-        self.client: Optional[SocketClient] = None
+        self.client: Optional[BaseSocketClient] = None
         self.socket_thread: Optional[QThread] = None
         self.ble_thread: Optional[QThread] = None
         self.ble_worker: Optional[BLEWorker] = None
-        self.camera = CameraDataProcessor()
         
         # Logging
         self.logger = LoggingService()
@@ -220,12 +218,12 @@ class WifiCamHostGUI(QMainWindow):
         self.btn_txp.setEnabled(False)
         self.btn_txp.toggled.connect(self._on_txp_toggled)
 
-        # BLE command input
-        self.ble_cmd_edit = QLineEdit()
-        self.ble_cmd_edit.setPlaceholderText("Hex bytes, e.g. 0x09 0x01 (Enable Wi-Fi streaming)")
-        self.ble_cmd_edit.returnPressed.connect(self._on_ble_send_cmd)
+        # Command input (for BLE and WiFi)
+        self.input_cmd_edit = QLineEdit()
+        self.input_cmd_edit.setPlaceholderText("Hex bytes, e.g. 0x09 0x01 (Enable Wi-Fi streaming)")
+        self.input_cmd_edit.returnPressed.connect(self._on_send_command)
         btn_send = QPushButton("Send")
-        btn_send.clicked.connect(self._on_ble_send_cmd)
+        btn_send.clicked.connect(self._on_send_command)
 
         # RSSI label
         self.lbl_rssi = QLabel("RSSI: — dBm")
@@ -245,7 +243,7 @@ class WifiCamHostGUI(QMainWindow):
         # Layout
         blyt.addWidget(self.btn_ble_connect, 0, 0, 1, 2)
         blyt.addWidget(self.btn_txp, 1, 0, 1, 2)
-        blyt.addWidget(self.ble_cmd_edit, 2, 0, 1, 1)
+        blyt.addWidget(self.input_cmd_edit, 2, 0, 1, 1)
         blyt.addWidget(btn_send, 2, 1, 1, 1)
         blyt.addWidget(self.lbl_rssi, 3, 0, 1, 2)
         blyt.addWidget(self.edit_bbox_x, 4, 0, 1, 1)
@@ -366,7 +364,7 @@ class WifiCamHostGUI(QMainWindow):
         # Connect signals
         self.ble_thread.started.connect(self.ble_worker.start)
         self.ble_worker.log.connect(self._log)
-        self.ble_worker.frame.connect(self._on_ble_frame)
+        self.ble_worker.frame.connect(self._on_frame_received)
         self.ble_worker.connected.connect(self._on_ble_connected)
         self.ble_worker.disconnected.connect(self._on_ble_disconnected)
         self.ble_worker.rssi.connect(lambda v: self.lbl_rssi.setText(f"RSSI: {v} dBm"))
@@ -385,21 +383,31 @@ class WifiCamHostGUI(QMainWindow):
         if self.ble_worker:
             self.ble_worker.set_txp_control_enabled(checked)
 
-    def _on_ble_send_cmd(self) -> None:
-        """Send BLE command."""
-        txt = self.ble_cmd_edit.text().strip()
+    def _on_send_command(self) -> None:
+        """Send command via active connection (BLE or WiFi TCP/UDP)."""
+        txt = self.input_cmd_edit.text().strip()
         if not txt:
             return
             
-        try:
-            payload = self._parse_hex_bytes(txt)
-        except ValueError as e:
-            QMessageBox.critical(self, "Invalid hex", str(e))
-            return
-            
+        # Handle BLE connection
         if self.ble_worker:
+            try:
+                payload = self._parse_hex_bytes(txt)
+            except ValueError as e:
+                QMessageBox.critical(self, "Invalid hex", str(e))
+                return
+            
             self.ble_worker.send_raw(payload)
             self._log(f"[GUI] BLE TX: {payload.hex(' ')}")
+        
+        # Handle WiFi (TCP/UDP) connection
+        if self.client and self.wifi_protocol == 'TCP':
+            try:
+                # Send command via TCP
+                self.client.send_command(txt)
+                self._log(f"[GUI] TCP TX: {txt}")
+            except Exception as e:
+                self._log(f"[GUI] TCP TX Error: {e}")
 
     def _on_ble_connected(self) -> None:
         """Handle BLE connection."""
@@ -421,13 +429,9 @@ class WifiCamHostGUI(QMainWindow):
         self.btn_txp.blockSignals(False)
         self.lbl_rssi.setText("RSSI: — dBm")
 
-    def _on_ble_frame(self, frame_bytes: bytes) -> None:
-        """Handle received BLE frame based on configured image format."""
+    def _on_frame_received(self, frame_bytes: bytes) -> None:
+        """Handle received frame from any source (BLE, TCP, UDP)."""
         try:
-            # Save raw frame for debugging
-            with open(DEBUG_FRAME_FILENAME, "wb") as f:
-                f.write(frame_bytes)
-
             # Display based on configured image format
             if self.image_format == 'JPEG':
                 self._display_jpeg_frame(frame_bytes)
@@ -435,45 +439,28 @@ class WifiCamHostGUI(QMainWindow):
                 self._display_rgb565_frame(frame_bytes)
 
         except Exception as e:
-            self._log(f"[BLE][Frame][ERR] {e}")
+            self._log(f"[Frame][ERR] {e}")
 
     def _display_jpeg_frame(self, jpeg_bytes: bytes) -> None:
-        """Display JPEG frame directly."""
+        """Display JPEG frame directly from bytes."""
         try:
-            # Load JPEG from bytes
-            image = Image.open(BytesIO(jpeg_bytes))
-            
-            # Convert to RGB if necessary (handle RGBA, grayscale, etc.)
-            if image.mode != 'RGB':
-                image = image.convert('RGB')
-            
-            # Save for potential debugging/reuse
-            image.save("img.jpg", "JPEG")
-            
-            # Convert PIL Image to QPixmap
-            import io
-            with io.BytesIO() as output:
-                image.save(output, format="PPM")
-                data = output.getvalue()
-            
+            # Load JPEG directly from bytes into QPixmap
             pm = QPixmap()
-            pm.loadFromData(data, "PPM")
-            
-            if not pm.isNull():
+            if pm.loadFromData(jpeg_bytes, "JPG"):
                 self.video_label.setPixmap(pm)
-                self._log(f"[BLE][JPEG] Displayed {len(jpeg_bytes)} bytes ({image.width}x{image.height})")
+                self._log(f"[JPEG] Displayed {len(jpeg_bytes)} bytes ({pm.width()}x{pm.height()})")
             else:
-                self._log(f"[BLE][JPEG][ERR] Failed to load JPEG pixmap")
+                self._log(f"[JPEG][ERR] Failed to load JPEG from {len(jpeg_bytes)} bytes")
                 
         except Exception as e:
-            self._log(f"[BLE][JPEG][ERR] {e}")
+            self._log(f"[JPEG][ERR] {e}")
 
     def _display_rgb565_frame(self, rgb565_bytes: bytes) -> None:
         """Display RGB565 frame directly without JPEG conversion."""
         try:
             # Validate RGB565 data size
             if not ImageProcessor.is_valid_rgb565_size(rgb565_bytes):
-                self._log(f"[BLE][RGB565][ERR] Invalid RGB565 size: {len(rgb565_bytes)} bytes")
+                self._log(f"[RGB565][ERR] Invalid RGB565 size: {len(rgb565_bytes)} bytes")
                 return
 
             # Convert RGB565 to RGB888
@@ -488,12 +475,12 @@ class WifiCamHostGUI(QMainWindow):
             pm = QPixmap.fromImage(qimage)
             if not pm.isNull():
                 self.video_label.setPixmap(pm)
-                self._log(f"[BLE][RGB565] Displayed {len(rgb565_bytes)} bytes ({width}x{height})")
+                self._log(f"[RGB565] Displayed {len(rgb565_bytes)} bytes ({width}x{height})")
             else:
-                self._log(f"[BLE][RGB565][ERR] Failed to create QPixmap from QImage")
+                self._log(f"[RGB565][ERR] Failed to create QPixmap from QImage")
 
         except Exception as e:
-            self._log(f"[BLE][RGB565][ERR] {e}")
+            self._log(f"[RGB565][ERR] {e}")
 
     def _on_send_bbox_clicked(self) -> None:
         """Send bounding box coordinates."""
@@ -535,13 +522,13 @@ class WifiCamHostGUI(QMainWindow):
             if hasattr(self.client, 'connection_error'):
                 self.client.connection_error.connect(self._on_tcp_connection_error)
         else:
-            self.client = SocketClient(ip, port, local_port=60000)
+            self.client = UdpClient(ip, port, local_port=60000)
             protocol_msg = "UDP"
         
         self.client.moveToThread(self.socket_thread)
         
         self.socket_thread.started.connect(self.client.run)
-        self.client.command_receiving_signal.connect(self._on_udp_frame)
+        self.client.command_receiving_signal.connect(self._on_frame_received)
         
         self.socket_thread.start()
         
@@ -563,7 +550,7 @@ class WifiCamHostGUI(QMainWindow):
         """Handle WiFi disconnect button click."""
         try:
             if self.client:
-                self.client.command_receiving_signal.disconnect(self._on_udp_frame)
+                self.client.command_receiving_signal.disconnect(self._on_frame_received)
         except Exception:
             pass
             
@@ -580,15 +567,6 @@ class WifiCamHostGUI(QMainWindow):
         self.client = None
         self.socket_thread = None
         self._log("[Wi-Fi] Disconnected.")
-
-    def _on_udp_frame(self, full_frame: bytes) -> None:
-        """Handle received UDP frame."""
-        msg = self.camera.process_command(full_frame)
-        self._log(msg)
-        
-        if msg.startswith("FrameSize"):
-            if os.path.exists("img.jpg"):
-                self.video_label.setPixmap(QPixmap("img.jpg"))
 
     def _update_target_server(self, text: str) -> None:
         """Update target server from UI input."""

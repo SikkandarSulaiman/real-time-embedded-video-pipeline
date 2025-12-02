@@ -5,7 +5,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(app_cam, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(app_cam, LOG_LEVEL_INF);
 
 #define FRAME_SIZE_BYTES 3
 #define CHUNK_SIZE_BYTES (4 * 1024)

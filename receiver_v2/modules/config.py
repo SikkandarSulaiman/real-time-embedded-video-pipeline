@@ -43,7 +43,7 @@ PID_OUT_LIMIT = 3.0
 TXP_MIN = -30
 TXP_MAX = 20
 TXP_DEFAULT = 20
-RATE_TARGET_BPS = 400_000.0  # Fixed target: 400 kbps
+RATE_TARGET_BPS = 800_000.0  # Fixed target: 800 kbps
 
 EWMA_TAU_SEC = 2.8  # Smoothing time constant
 PRINT_EVERY_SEC = 1.0  # Statistics print interval
