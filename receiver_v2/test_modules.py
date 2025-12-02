@@ -26,9 +26,10 @@ def test_imports():
         print("✓ Core modules imported successfully")
         
         # Test communication modules
-        from modules.communication.udp_client import SocketClient
+        from modules.communication.udp_client import UdpClient
+        from modules.communication.tcp_client import TcpClient
         from modules.communication.ble_client import BLEWorker, BLE_AVAILABLE
-        from modules.communication.camera_protocol import CameraDataProcessor, ArducamMegaCameraDataProcess
+        from modules.communication.camera_protocol import CameraDataProcessor
         print("✓ Communication modules imported successfully")
         
         # Test services
@@ -160,18 +161,13 @@ def test_camera_protocol():
     print("\nTesting camera protocol...")
     
     try:
-        from modules.communication.camera_protocol import CameraDataProcessor, ArducamMegaCameraDataProcess
+        from modules.communication.camera_protocol import CameraDataProcessor
         from modules.config import image_config
         
         # Test processor creation
         processor = CameraDataProcessor()
         assert processor is not None
         print("✓ Camera processor creation works")
-        
-        # Test backward compatibility alias
-        legacy_processor = ArducamMegaCameraDataProcess()
-        assert legacy_processor is not None
-        print("✓ Legacy alias works")
         
         # Test invalid command processing
         invalid_cmd = b"invalid"

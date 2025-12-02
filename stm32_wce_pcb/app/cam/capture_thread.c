@@ -27,9 +27,9 @@ static void put_capture_frame_msg(uint8_t buf_index);
 static void put_new_msg_with_id(MSG_ID_T msg_id);
 static void capture_timer_callback(void *argument);
 
-#define JPEG_CAPTURE 1
-// #define IMG_RES_QVGA
-#define IMG_RES_VGA
+#define JPEG_CAPTURE 0
+#define IMG_RES_QVGA
+// #define IMG_RES_VGA
 #define LOW_FPS 0
 #define CAPTURE_INTERVAL_MS 1000
 #define FRAME_BUFFER_SIZE  (41*1024) // 164KB

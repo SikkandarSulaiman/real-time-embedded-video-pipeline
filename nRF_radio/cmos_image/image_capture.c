@@ -1,7 +1,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(image_thread, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(image_thread, LOG_LEVEL_INF);
 
 #include "image_capture.h"
 #include "cam.h"
@@ -105,7 +105,8 @@ int remove_img_tx_client(struct k_msgq *client_msgq) {
     return 0;
 }
 
-static void send_image_data_to_tx_client(uint16_t chunk_count) {    
+static int send_image_data_to_tx_client(uint16_t chunk_count) {    
+    int status = 0;
     uint8_t buf_index = chunk_count & 1;
     if (num_tx_clients > 0) {
         singleton_tx_cmd.chunk_num = chunk_count;
@@ -114,15 +115,17 @@ static void send_image_data_to_tx_client(uint16_t chunk_count) {
         singleton_tx_cmd.len = cam_img_data[buf_index].len;
         for (uint8_t i = 0; i < num_tx_clients; i++) {
             singleton_tx_cmd.tx_complete_sem = &tx_clients[i].img_tx_complete_sem;
-            k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+            status = k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
         }
     }
+    return status;
 }
 
 extern const struct gpio_dt_spec p02;
 
 static void img_capture_main(void) {
     int ret;
+    int putq_status;
     uint8_t header_sent = 0U;
     img_thread_msg_t read_msg;
     static uint64_t last_time = 0U;
@@ -162,6 +165,7 @@ static void img_capture_main(void) {
                 break;
 
             case CAM_START_NEW_IMAGE:
+                k_sleep(K_SECONDS(1));
                 gpio_pin_toggle_dt(&p02);
                 ret = app_cam_recv_frame_size(&h_cam_image);
                 gpio_pin_toggle_dt(&p02);
@@ -175,7 +179,10 @@ static void img_capture_main(void) {
                     singleton_tx_cmd.frame_size = h_cam_image.frame_size;
                     for (uint8_t i = 0; i < num_tx_clients; i++) {
                         singleton_tx_cmd.tx_complete_sem = &tx_clients[i].img_tx_complete_sem;
-                        k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+                        putq_status = k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+                        if (putq_status != 0) {
+                            LOG_ERR("Failed to send header command to TX client %d: %d", i, putq_status);
+                        }
                     }
                     PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                     header_sent = 1U;
@@ -187,7 +194,10 @@ static void img_capture_main(void) {
             case CAM_START_NEXT_CHUNK:
                 uint16_t chunk_count = h_cam_image.internals->chunk_count;
                 if (header_sent && (chunk_count > 0)) {
-                    send_image_data_to_tx_client(chunk_count-1);
+                    putq_status = send_image_data_to_tx_client(chunk_count-1);
+                    if (putq_status != 0) {
+                        LOG_ERR("Failed to send image chunk %d to TX clients: %d", chunk_count-1, putq_status);
+                    }
                     PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                 }
                 gpio_pin_toggle_dt(&p02);
@@ -197,7 +207,10 @@ static void img_capture_main(void) {
                 if (h_cam_image.xfer_state != CAM_IMG_STATE_PROGRESS) {
                     LOG_DBG("Image transfer complete, total chunks: %d", chunk_count);
                     if (header_sent) {
-                        send_image_data_to_tx_client(chunk_count);
+                        putq_status = send_image_data_to_tx_client(chunk_count);
+                        if (putq_status != 0) {
+                            LOG_ERR("Failed to send image chunk %d to TX clients: %d", chunk_count, putq_status);
+                        }
                         PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                     }
                     PUT_CMD_SELF(CAM_RESET_IMAGE);
@@ -211,7 +224,10 @@ static void img_capture_main(void) {
                 if (num_tx_clients > 0) {
                     for (uint8_t i = 0; i < num_tx_clients; i++) {
                         singleton_tx_cmd.tx_complete_sem = &tx_clients[i].img_tx_complete_sem;
-                        k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+                        putq_status = k_msgq_put(tx_clients[i].tx_client_msgq, &singleton_tx_cmd, K_NO_WAIT);
+                        if (putq_status != 0) {
+                            LOG_ERR("Failed to send footer command to TX client %d: %d", i, putq_status);
+                        }
                     }
                     PUT_CMD_SELF(CAM_WAIT_FOR_TX_COMPLETE);
                 }
