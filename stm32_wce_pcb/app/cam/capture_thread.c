@@ -14,14 +14,12 @@
 
 #include "stm32h7xx_hal.h"
 #include "cmsis_os2.h"
-#include "jpeg_encoder.h"
 
 extern uint8_t g_frame_captured;
 extern volatile uint32_t dma_bytes_copied;
 extern SPI_HandleTypeDef hspi2;
 extern I2C_HandleTypeDef hi2c1;
 extern TIM_HandleTypeDef htim2;
-extern JPEG_HandleTypeDef hjpeg;
 
 static void turn_off_cmos(void);
 static void turn_on_cmos(void);
@@ -29,9 +27,14 @@ static void put_capture_frame_msg(uint8_t buf_index);
 static void put_new_msg_with_id(MSG_ID_T msg_id);
 static void capture_timer_callback(void *argument);
 
-#define JPEG_CAPTURE 0
+/* Format selection: 0=RGB565, 1=JPEG, 2=YUV422 */
+#define ACTIVE_CAPTURE_FORMAT 2
+#if ACTIVE_CAPTURE_FORMAT == 1
+#define IMG_RES_VGA
+#else
 #define IMG_RES_QVGA
-// #define IMG_RES_VGA
+#endif
+
 #define LOW_FPS 0
 #define CAPTURE_INTERVAL_MS 1000
 #define FRAME_BUFFER_SIZE  (41*1024) // 164KB
@@ -61,7 +64,6 @@ static void capture_timer_callback(void *argument);
 #define CMOS_STOP_CAPTURE()             ov5640_write_reg(0x4202, 0x0F)
 
 __attribute__((section(".framebuffer"))) static uint32_t framebuffer[2][FRAME_BUFFER_SIZE];
-__attribute__((section(".framebuffer"))) static uint8_t jpeg_output_buffer[JPEG_OUTPUT_SIZE];
 static osMessageQueueId_t capture_queue = NULL;
 static osTimerId_t capture_timer = NULL;
 static osTimerId_t fps_timer = NULL;
@@ -185,11 +187,15 @@ void capture_thread_entry(void* argument)
         HAL_Delay(1000);
     }
 
-    ov5640_rgb565_mode();
-    ov5640_focus_init();
-#if JPEG_CAPTURE == 1
+#if ACTIVE_CAPTURE_FORMAT == 1
     ov5640_jpeg_mode();
+#elif ACTIVE_CAPTURE_FORMAT == 2
+    ov5640_yuv422_mode();
+#else
+    ov5640_rgb565_mode();
 #endif
+
+    ov5640_focus_init();
     ov5640_light_mode(0);
     ov5640_color_saturation(3);
     ov5640_brightness(4);
@@ -198,9 +204,6 @@ void capture_thread_entry(void* argument)
     ov5640_focus_constant();
     dcmi_init();
     uprintf("%s:%d, OV5640 and DCMI driver init successful.\r\n", __func__, __LINE__);
-    
-    /* Initialize JPEG encoder */
-    JPEG_Encoder_Init();
 
     dcmi_dma_init((uint32_t)framebuffer[0], 0, FRAME_BUFFER_SIZE, DMA_MDATAALIGN_WORD, DMA_MINC_ENABLE);
     ov5640_image_window_set(0, 0, IMG_WIDTH, IMG_HEIGHT);
@@ -238,8 +241,6 @@ void capture_thread_entry(void* argument)
     capture_state.last_cap_start_tick = HAL_GetTick();
 
     while (1) {
-        uint32_t frame_size = 0;
-    
         status = osMessageQueueGet(capture_queue, &rx_msg, NULL, osWaitForever);
         if (osOK == status) {
             switch (rx_msg.msg_id) {
@@ -274,18 +275,32 @@ void capture_thread_entry(void* argument)
 
                 case MSG_STOP_STREAM:
                     capture_state.is_stream_on = 0;
-                    uint32_t jpeg_size = JPEG_Encode_RGB565(&hjpeg, (uint8_t *)framebuffer[0], 
-                                                             IMG_WIDTH, IMG_HEIGHT, JPEG_QUALITY, 
-                                                             jpeg_output_buffer, JPEG_OUTPUT_SIZE);
-                    uprintf("JPEG encoding result: %lu bytes\r\n", jpeg_size);
                     break;
 
                 case MSG_NOTIFY_DCMI_FRAME_READY:
-                    frame_size = rx_msg.val_u32;
+                    uint32_t frame_size = rx_msg.val_u32;
                     dcmi_stop();
-                    put_new_msg_with_id(MSG_STOP_STREAM); // Ensure streaming is stopped
-
-
+                    volatile uint32_t dcmi_start_stop_tick = HAL_GetTick() - capture_state.last_cap_start_tick;
+                    // uprintf("Captured frame size: %lu bytes in %d ms\r\n", frame_size, HAL_GetTick() - capture_state.last_cap_start_tick);
+                    capture_state.rx_channel_active = 0;
+                    uint8_t recvd_buf_index = 0;
+                    if (capture_state.is_stream_on) {
+                        capture_frame_next_buf();
+                        sync_tx_wait();
+                        recvd_buf_index = capture_state.frame_count & 1;
+                    } else {
+                        // turn_off_cmos();
+                    }
+                    ++capture_state.frame_count;
+                    request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);
+                    HAL_GPIO_WritePin(GPIOD, recvd_buf_index ? GPIO_PIN_12 : GPIO_PIN_13, GPIO_PIN_RESET);
+                    if (capture_state.is_periodic_capature_on) {
+                        async_tx_wait();
+                        uint32_t now = HAL_GetTick();
+                        uint32_t cap_ticks = now - capture_state.last_cap_start_tick;
+                        int32_t ticks_to_next_cap = CAPTURE_INTERVAL_MS - cap_ticks;
+                        osTimerStart(capture_timer, ticks_to_next_cap > 0 ? ticks_to_next_cap : 1);
+                    }
                     break;
 
                 case MSG_WAIT_FOR_TX_COMPLETE:

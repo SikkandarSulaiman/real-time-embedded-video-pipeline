@@ -77,6 +77,17 @@ void ov5640_jpeg_mode(void)
     }  
 }
 
+void ov5640_yuv422_mode(void) 
+{
+    uint16_t i = 0;
+
+    /* YUV422 */
+    for (i = 0; i < (sizeof(ov5640_yuv422_reg_tbl) / 4); i++)
+    {
+        ov5640_write_reg(ov5640_yuv422_reg_tbl[i][0], ov5640_yuv422_reg_tbl[i][1]); 
+    }
+}
+
 /**
  * @brief       OV5640�л�ΪRGB565ģʽ
  * @param       ��

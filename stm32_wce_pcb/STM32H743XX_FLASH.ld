@@ -196,7 +196,12 @@ SECTIONS
     . = ALIGN(8);
   } >DTCMRAM
 
-
+  .framebuffer (NOLOAD) :
+  {
+    . = ALIGN(4);
+    *(.framebuffer)
+    . = ALIGN(4);
+  } >RAM
 
   /* Remove information from the standard libraries */
   /DISCARD/ :
