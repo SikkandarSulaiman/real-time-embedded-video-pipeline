@@ -3,12 +3,12 @@
 
 #define SPI_DEVICE "/dev/spidev0.0"
 #define SPI_MODE SPI_MODE_0
-#define SPI_COM_SPEED (8000000U)
+#define SPI_COM_SPEED (16000000U)
 #define SPI_BITS_PER_WORD (8U)
 
 #define SPI_GPIO_HS
 #define SPI_HS_BYTE (0xABU)
-#define SPI_HS_SPEED (500000U)
+#define SPI_HS_SPEED (1000000U)
 #define SPI_TXN_CHUNK_SIZE (4*1024U)
 #define SPI_SIGNAL_PIN_WPI 11
 #define SPI_SIGNAL_LOW 0

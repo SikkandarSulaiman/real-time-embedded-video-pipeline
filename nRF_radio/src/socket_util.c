@@ -31,8 +31,9 @@ LOG_MODULE_REGISTER(socket_util, CONFIG_LOG_DEFAULT_LEVEL);
 /* Same as COMMAND_MAX_SIZE*/
 #define BUFFER_MAX_SIZE 6
 
-//#define pc_port  60000
-#define cam_port 60010 // use for either udp or tcp server
+// PC server configuration (receiver_v2)
+#define PC_SERVER_IP "192.168.127.1"  // Change to your PC's IP address
+#define PC_SERVER_PORT 65432          // receiver_v2 server port
 
 
 /**********External Resources START**************/
@@ -41,13 +42,11 @@ extern int wifi_station_mode_ready(void);
 /**********External Resources END**************/
 
 int udp_socket;
-int tcp_server_listen_fd;
-int tcp_server_socket;
-struct sockaddr_in cam_addr;
+int tcp_client_socket;
+struct sockaddr_in pc_server_addr;  // PC server address (receiver_v2)
 bool socket_connected=false;
 char pc_addr_str[32];
-struct sockaddr_in pc_addr;
-socklen_t pc_addr_len=sizeof(pc_addr);
+socklen_t pc_addr_len=sizeof(pc_server_addr);
 
 // Throughput tracking variables
 static uint32_t total_bytes_sent = 0;
@@ -113,8 +112,12 @@ static void button_handler(uint32_t button_state, uint32_t has_changed)
 	if (buttons & DK_BTN1_MSK) {
 		wifi_mode = WIFI_SOFTAP_MODE;
 	}else if (buttons & DK_BTN2_MSK){
-		close(tcp_server_listen_fd);
-		close(tcp_server_socket);
+		#if defined(CONFIG_SAMPLE_SCOKET_TCP)
+			close(tcp_client_socket);
+		#else
+			close(udp_socket);
+		#endif
+		socket_connected = false;
 	}
 }
 
@@ -129,18 +132,19 @@ uint32_t cam_send(const void *buf, size_t len){
 		last_print_time = now;
 	}
 		#if defined(CONFIG_SAMPLE_SCOKET_TCP)
-			if (send(tcp_server_socket, buf, len, 0) == -1) {
-				perror("Sending failed");
-				close(tcp_server_socket);
-				FATAL_ERROR();
-				return;
+			if (send(tcp_client_socket, buf, len, 0) == -1) {
+				LOG_ERR("TCP send failed: %d", -errno);
+				close(tcp_client_socket);
+				socket_connected = false;
+				return 0;
 			}
+			sent_len = len;
 		#else
 		for (uint8_t i = 0; i < (len/1024); i++) {
-			sent_len += sendto(udp_socket, (uint8_t *)buf + (i * 1024), 1024, 0, (struct sockaddr *)&pc_addr, sizeof(pc_addr));
+			sent_len += sendto(udp_socket, (uint8_t *)buf + (i * 1024), 1024, 0, (struct sockaddr *)&pc_server_addr, sizeof(pc_server_addr));
 		}
 		if (len % 1024) {
-			sent_len += sendto(udp_socket, (uint8_t *)buf + (len - (len % 1024)), len % 1024, 0, (struct sockaddr *)&pc_addr, sizeof(pc_addr));
+			sent_len += sendto(udp_socket, (uint8_t *)buf + (len - (len % 1024)), len % 1024, 0, (struct sockaddr *)&pc_server_addr, sizeof(pc_server_addr));
 		}
 		#endif
 		return sent_len;
@@ -178,91 +182,83 @@ static void wifi_net_sockets(void)
 		return;
 	}
 
-	cam_addr.sin_family = AF_INET;
-	cam_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-	cam_addr.sin_port = htons(cam_port);
+	// Configure PC server address (receiver_v2)
+	pc_server_addr.sin_family = AF_INET;
+	pc_server_addr.sin_port = htons(PC_SERVER_PORT);
+	ret = zsock_inet_pton(AF_INET, PC_SERVER_IP, &pc_server_addr.sin_addr);
+	if (ret != 1)
+	{
+		LOG_ERR("Invalid PC server IP address");
+		FATAL_ERROR();
+		return;
+	}
 
 	#if defined(CONFIG_SAMPLE_SCOKET_TCP)
-		tcp_server_listen_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		// TCP Client Mode - Connect to PC server
+		tcp_client_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 		
-		if (tcp_server_listen_fd < 0)
+		if (tcp_client_socket < 0)
 		{
-			LOG_ERR("Failed to create socket: %d", -errno);
+			LOG_ERR("Failed to create TCP socket: %d", -errno);
 			FATAL_ERROR();
 			return;
 		}
 		
-		ret = bind(tcp_server_listen_fd, (struct sockaddr *)&cam_addr, sizeof(cam_addr));
+		LOG_INF("Connecting to PC server %s:%d...", PC_SERVER_IP, PC_SERVER_PORT);
+		ret = connect(tcp_client_socket, (struct sockaddr *)&pc_server_addr, sizeof(pc_server_addr));
 		if (ret < 0)
 		{
-			LOG_ERR("bind, error: %d", -errno);
+			LOG_ERR("TCP connect failed: %d", -errno);
+			close(tcp_client_socket);
 			FATAL_ERROR();
 			return;
 		}
-
-		ret = listen(tcp_server_listen_fd, 5);
-		if (ret < 0)
-		{
-			LOG_ERR("listen, error: %d", -errno);
-			FATAL_ERROR();
-			return;
+		
+		LOG_INF("Connected to PC server %s:%d", PC_SERVER_IP, PC_SERVER_PORT);
+		socket_connected = true;
+		
+		// Receive commands from PC server
+		while((bytes_recived = recv(tcp_client_socket, socket_recv_buf, sizeof(socket_recv_buf), 0)) > 0){
+			trigger_socket_rx_callback_if_set(socket_recv_buf);
 		}
-
-		while(1){
-			tcp_server_socket = accept(tcp_server_listen_fd, (struct sockaddr *)&pc_addr, &pc_addr_len);
-			if (tcp_server_socket < 0)
-			{
-				LOG_ERR("accept, error: %d", -errno);
-				FATAL_ERROR();
-				return;
-			}
-			LOG_INF("Accepted connection from client\n");
-			inet_ntop(pc_addr.sin_family, &pc_addr.sin_addr, pc_addr_str, sizeof(pc_addr_str));
-			LOG_INF("Connect with PC through WiFi, PC IPAddr = %s, Port = %d\n", pc_addr_str, ntohs(pc_addr.sin_port));
-			// Handle the client connection
-			while((bytes_recived = recv(tcp_server_socket, socket_recv_buf, sizeof(socket_recv_buf),0))>0){
-				trigger_socket_rx_callback_if_set(socket_recv_buf);
-			}
-			if (bytes_recived == -1) {
-				LOG_ERR("Receiving failed");
-			} else if (bytes_recived == 0) {
-				LOG_INF("Client disconnected.\n");
-			}
-			close(tcp_server_socket);
+		
+		if (bytes_recived == -1) {
+			LOG_ERR("Receiving failed: %d", -errno);
+		} else if (bytes_recived == 0) {
+			LOG_INF("Server disconnected");
 		}
-		// Close the server socket (should be unreachable  as the server runs indefinitely)
-		close(tcp_server_listen_fd);
+		
+		close(tcp_client_socket);
+		socket_connected = false;
 	#else
+		// UDP Client Mode - Send to PC server
 		udp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 		if (udp_socket < 0)
 		{
-			LOG_ERR("Failed to create socket: %d", -errno);
+			LOG_ERR("Failed to create UDP socket: %d", -errno);
 			FATAL_ERROR();
 			return;
 		}
-		ret = bind(udp_socket, (struct sockaddr *)&cam_addr, sizeof(cam_addr));
-		if (ret < 0)
-		{
-			LOG_ERR("bind, error: %d", -errno);
-			FATAL_ERROR();
-			return;
-		}
-		while((bytes_recived = recvfrom(udp_socket, socket_recv_buf, sizeof(socket_recv_buf), 0, (struct sockaddr *)&pc_addr, &pc_addr_len))>0){
-			if(socket_connected == false){
-				inet_ntop(pc_addr.sin_family, &pc_addr.sin_addr, pc_addr_str, sizeof(pc_addr_str));
-				LOG_INF("Connect with PC through WiFi, PC IPAddr = %s, Port = %d\n", pc_addr_str, ntohs(pc_addr.sin_port));
-				socket_connected=true;
+		
+		LOG_INF("UDP client ready to send to PC server %s:%d", PC_SERVER_IP, PC_SERVER_PORT);
+		socket_connected = true;
+		
+		// Receive commands from PC server (if any)
+		struct timeval timeout;
+		timeout.tv_sec = 0;
+		timeout.tv_usec = 100000; // 100ms timeout
+		setsockopt(udp_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+		
+		while(socket_connected){
+			bytes_recived = recvfrom(udp_socket, socket_recv_buf, sizeof(socket_recv_buf), 0, NULL, NULL);
+			if(bytes_recived > 0){
+				trigger_socket_rx_callback_if_set(socket_recv_buf);
 			}
-			trigger_socket_rx_callback_if_set(socket_recv_buf);
-		}
-		if (bytes_recived == -1) {
-			LOG_ERR("Receiving failed");
-		} else if (bytes_recived == 0) {
-			LOG_INF("Client disconnected.\n");
+			// Timeout is normal for UDP client, continue sending
 		}
 
 		close(udp_socket);
-		socket_connected=false;
+		socket_connected = false;
 
 	#endif
 }

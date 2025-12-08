@@ -2,6 +2,11 @@
 """
 UDP socket communication module for WiFi-BLE Video Transfer application.
 Handles UDP communication with camera devices.
+
+Protocol (SERVER MODE - PC acts as UDP receiver, nRF acts as UDP sender):
+  1. PC binds to local port and waits for datagrams
+  2. nRF sends frames via UDP to PC address:port
+  3. Frame format: delimiter-based [FF AA ... FF BB]
 """
 
 import socket
@@ -17,30 +22,35 @@ from ..config import (
 
 class UdpClient(BaseSocketClient):
     """
-    UDP socket client for communication with camera devices.
+    UDP socket receiver for communication with camera devices.
     
-    Handles frame reception using delimiter-based parsing (FF AA ... FF BB).
-    Non-strict mode allows cross-packet frame assembly.
+    Server flow (PC acts as RECEIVER, nRF acts as SENDER):
+    1. Bind to local port (0.0.0.0:local_port)
+    2. Receive datagrams from nRF camera
+    3. Parse frames using delimiter-based protocol (FF AA ... FF BB)
+    4. Can send commands back to nRF via connected socket
     """
 
     def __init__(self, cam_address: str = DEFAULT_CAM_ADDRESS, 
                  cam_port: int = DEFAULT_CAM_PORT, 
                  local_port: int = DEFAULT_LOCAL_PORT):
         """
-        Initialize UDP socket client.
+        Initialize UDP socket receiver.
         
         Args:
-            cam_address: Camera IP address
-            cam_port: Camera UDP port
-            local_port: Local UDP port to bind to
+            cam_address: Expected camera IP address (for sending commands back)
+            cam_port: Expected camera UDP port (for sending commands back)
+            local_port: Local UDP port to bind and receive on
         """
         super().__init__(cam_address, cam_port, local_port)
         self.buffer_size = UDP_BUFFER_SIZE
 
         self.pc_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.pc_socket.bind(('0.0.0.0', self.local_port))
-        self.pc_socket.connect((cam_address, cam_port))
+        self.pc_socket.bind(('0.0.0.0', self.local_port))  # Bind to all interfaces
+        self.pc_socket.connect((cam_address, cam_port))  # Connect for sending commands back
         self.pc_socket.settimeout(0.3)
+
+        print(f"[UDP Server] ✓ Bound to 0.0.0.0:{self.local_port}, ready to receive from nRF")
 
         self.running = True
 
