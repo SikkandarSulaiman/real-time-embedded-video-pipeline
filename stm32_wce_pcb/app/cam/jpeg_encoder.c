@@ -1,129 +1,229 @@
+/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * File Name          : jpeg_encoder.c
+  * Description        : JPEG encoding functionality for YUV422 image data
+  ******************************************************************************
+  */
+/* USER CODE END Header */
+
 #include "jpeg_encoder.h"
-#include "jpeg_utils.h"
-#include "serial_log.h"
-#include <string.h>
+#include "jpeg.h"
+#include "DARELAB_YUV422.h"
 
-/* Static variables */
-static uint32_t g_mcu_buffer_size = 0;
-static uint32_t g_encoded_jpeg_size = 0;
-static uint8_t g_mcu_buffer[65536];  /* MCU buffer for YCbCr data (~64KB) */
+/* Private definitions */
+#define JPEG_MCU_BYTES          256U
+#define JPEG_MCU_PER_ROW        (IMAGE_WIDTH / 16U)
+#define JPEG_MCU_ROWS           (IMAGE_HEIGHT / 8U)
+#define JPEG_MCU_TOTAL          (JPEG_MCU_PER_ROW * JPEG_MCU_ROWS)
+#define JPEG_MCU_CHUNK_COUNT    (JPEG_MCU_PER_ROW)
+#define JPEG_MCU_CHUNK_SIZE     (JPEG_MCU_CHUNK_COUNT * JPEG_MCU_BYTES)
+#define JPEG_QUALITY            95U
+#define JPEG_ENCODE_TIMEOUT_MS  5000U
 
-/* JPEG encoding callback - called when encoding completes */
-static void JPEG_Encode_Complete_Callback(JPEG_HandleTypeDef *hjpeg)
+/* Private variables */
+static uint8_t *src_in_progress = NULL;
+static uint8_t g_ycbcrMcuBuffer[JPEG_MCU_CHUNK_SIZE];
+static uint32_t g_nextMcuIndex = 0;
+static uint32_t g_jpegEncodedSize = 0;
+static volatile uint32_t g_encoding_complete = 0;
+
+/**
+  * @brief  Fill MCU chunk with YUV422 data
+  * @param  src: Source YUV422 image buffer
+  * @param  dst: Destination buffer
+  * @param  maxMcu: Maximum number of MCUs to write
+  * @retval Number of bytes written
+  */
+static uint32_t FillMcuChunk(uint8_t *src, uint8_t *dst, uint32_t maxMcu)
 {
-    /* Get the size of encoded data */
-    g_encoded_jpeg_size = hjpeg->JpegOutCount;
+  const uint32_t stride = IMAGE_WIDTH * 2U;
+  uint32_t mcusWritten = 0;
+
+  if (!src || !dst || maxMcu == 0U)
+  {
+    return 0U;
+  }
+
+  while ((mcusWritten < maxMcu) && (g_nextMcuIndex < JPEG_MCU_TOTAL))
+  {
+    const uint32_t mcuIdx = g_nextMcuIndex++;
+    const uint32_t blockY = mcuIdx / JPEG_MCU_PER_ROW;
+    const uint32_t blockX = mcuIdx - (blockY * JPEG_MCU_PER_ROW);
+    uint8_t *mcu = dst + (mcusWritten * JPEG_MCU_BYTES);
+
+    for (uint32_t row = 0; row < 8U; ++row)
+    {
+      const uint8_t *rowPtr = src + ((blockY * 8U + row) * stride);
+      const uint32_t pixelBase = blockX * 16U;
+
+      /* Two 8x8 luma blocks */
+      for (uint32_t col = 0; col < 8U; ++col)
+      {
+        mcu[row * 8U + col] = rowPtr[2U * (pixelBase + col)];
+        mcu[64U + row * 8U + col] = rowPtr[2U * (pixelBase + 8U + col)];
+      }
+
+      /* Shared chroma samples for the 16x8 area */
+      for (uint32_t col = 0; col < 8U; ++col)
+      {
+        const uint32_t pairIndex = blockX * 8U + col;
+        mcu[128U + row * 8U + col] = rowPtr[4U * pairIndex + 1U]; /* Cb */
+        mcu[192U + row * 8U + col] = rowPtr[4U * pairIndex + 3U]; /* Cr */
+      }
+    }
+
+    mcusWritten++;
+  }
+
+  return mcusWritten * JPEG_MCU_BYTES;
 }
 
-/* JPEG error callback */
-static void JPEG_Error_Callback(JPEG_HandleTypeDef *hjpeg)
+/**
+  * @brief  Encode YUV422 image to JPEG (waits for completion)
+  * @param  hjpeg: JPEG handle
+  * @param  yuv422_buffer: Input YUV422 image buffer
+  * @param  jpeg_buffer: Output buffer for JPEG data
+  * @param  max_jpeg_buffer_size: Size of output buffer
+  * @param  encoded_jpeg_size: Pointer to store the output JPEG size
+  * @retval HAL status (returns after encoding completes)
+  */
+HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
+                                    uint8_t *yuv422_buffer,
+                                    uint8_t *jpeg_buffer,
+                                    uint32_t max_jpeg_buffer_size,
+                                    uint32_t *encoded_jpeg_size)
 {
-    uprintf("JPEG encoding error occurred\r\n");
-    g_encoded_jpeg_size = 0;
-}
+  HAL_StatusTypeDef status = HAL_OK;
+  uint32_t timeout = 0;
 
-HAL_StatusTypeDef JPEG_Encoder_Init(void)
-{
-    /* Initialize JPEG color conversion tables */
-    JPEG_InitColorTables();
+  JPEG_ConfTypeDef jpegConf = {
+    .ColorSpace = JPEG_YCBCR_COLORSPACE,
+    .ChromaSubsampling = JPEG_422_SUBSAMPLING,
+    .ImageHeight = IMAGE_HEIGHT,
+    .ImageWidth = IMAGE_WIDTH,
+    .ImageQuality = JPEG_QUALITY,
+  };
+
+  if (!hjpeg || !yuv422_buffer || !jpeg_buffer || src_in_progress)
+  {
+    return HAL_ERROR;
+  }
+
+  src_in_progress = yuv422_buffer;
+
+  /* Reset MCU index and encoded size counter */
+  g_nextMcuIndex = 0;
+  g_jpegEncodedSize = 0;
+  g_encoding_complete = 0;
+
+  /* Prepare first MCU chunk */
+  uint32_t initialBytes = FillMcuChunk(src_in_progress, g_ycbcrMcuBuffer, JPEG_MCU_CHUNK_COUNT);
+  if (initialBytes == 0U)
+  {
+    return HAL_ERROR;
+  }
+
+  /* Configure JPEG encoding */
+  status = HAL_JPEG_ConfigEncoding(hjpeg, &jpegConf);
+  if (status != HAL_OK)
+  {
+    return status;
+  }
+
+  /* Start DMA-based encoding (returns immediately) */
+  status = HAL_JPEG_Encode(hjpeg,
+                           g_ycbcrMcuBuffer,
+                           initialBytes,
+                           jpeg_buffer,
+                           max_jpeg_buffer_size,
+                           HAL_MAX_DELAY);
+
+  if (status != HAL_OK)
+  {
+    return status;
+  }
+
+  /* Wait for encoding to complete and all data transferred */
+  timeout = 0;
+  uint32_t last_size = 0;
+  uint32_t stable_count = 0;
+  
+  while (timeout < JPEG_ENCODE_TIMEOUT_MS)
+  {
+    if (g_jpegEncodedSize == last_size)
+    {
+      stable_count++;
+      /* If size hasn't changed for 50ms, all data has been transferred */
+      if (stable_count >= 50)
+      {
+        break;
+      }
+    }
+    else
+    {
+      last_size = g_jpegEncodedSize;
+      stable_count = 0;
+    }
     
-    uprintf("JPEG Encoder initialized\r\n");
-    return HAL_OK;
+    osDelay(1);
+    timeout++;
+  }
+
+  if (timeout >= JPEG_ENCODE_TIMEOUT_MS)
+  {
+    return HAL_TIMEOUT;
+  }
+
+  /* Encoding completed successfully */
+  if (encoded_jpeg_size != NULL)
+  {
+    *encoded_jpeg_size = g_jpegEncodedSize;
+  }
+
+  src_in_progress = NULL;
+  return HAL_OK;
 }
 
-uint32_t JPEG_Encode_RGB565(JPEG_HandleTypeDef *hjpeg,
-                            uint8_t *rgb565_buffer,
-                            uint32_t width,
-                            uint32_t height,
-                            uint32_t quality,
-                            uint8_t *jpeg_output_buffer,
-                            uint32_t max_output_size)
+/**
+  * @brief  JPEG encoding complete callback
+  * @param  hjpeg: JPEG handle
+  * @retval None
+  */
+void HAL_JPEG_EncodeCpltCallback(JPEG_HandleTypeDef *hjpeg)
 {
-    HAL_StatusTypeDef status;
-    JPEG_ConfTypeDef jpeg_conf;
-    JPEG_RGBToYCbCr_Convert_Function convert_func;
-    uint32_t mcu_count = 0;
-    uint32_t converted_data_count = 0;
-    uint32_t rgb_data_count = width * height * 2;  /* RGB565: 2 bytes per pixel */
-
-    if (!hjpeg || !rgb565_buffer || !jpeg_output_buffer) {
-        uprintf("JPEG_Encode_RGB565: Invalid input parameters\r\n");
-        return 0;
-    }
-
-    /* Configure JPEG encoder for YCbCr 4:2:0 */
-    memset(&jpeg_conf, 0, sizeof(JPEG_ConfTypeDef));
-    jpeg_conf.ImageWidth = width;
-    jpeg_conf.ImageHeight = height;
-    jpeg_conf.ImageFormat = JPEG_YCBCR_COLORSPACE;
-    jpeg_conf.ChromaSubsampling = JPEG_420_SUBSAMPLING;  /* 4:2:0 subsampling */
-    jpeg_conf.ColorComponents = 3;  /* Y, Cb, Cr */
-    jpeg_conf.Buffers.pInBuffer = g_mcu_buffer;
-    jpeg_conf.Buffers.InBufferSize = sizeof(g_mcu_buffer);
-    jpeg_conf.Buffers.pOutBuffer = jpeg_output_buffer;
-    jpeg_conf.Buffers.OutBufferSize = max_output_size;
-    jpeg_conf.DctMethod = JPEG_DCT_ISLOW;
-    jpeg_conf.ImageQuality = quality;
-
-    /* Get the color conversion function and MCU count */
-    status = JPEG_GetEncodeColorConvertFunc(&jpeg_conf, &convert_func, &mcu_count);
-    if (status != HAL_OK) {
-        uprintf("JPEG_Encode_RGB565: Failed to get conversion function (status=%d)\r\n", status);
-        return 0;
-    }
-
-    uprintf("MCU count: %lu, RGB data size: %lu bytes\r\n", mcu_count, rgb_data_count);
-
-    /* Convert RGB565 to MCU (YCbCr blocks) */
-    if (convert_func == NULL) {
-        uprintf("JPEG_Encode_RGB565: Conversion function is NULL\r\n");
-        return 0;
-    }
-
-    status = convert_func(rgb565_buffer, g_mcu_buffer, 0, rgb_data_count, &converted_data_count);
-    if (status != HAL_OK) {
-        uprintf("JPEG_Encode_RGB565: Color conversion failed (status=%d)\r\n", status);
-        return 0;
-    }
-
-    g_mcu_buffer_size = converted_data_count;
-    uprintf("Converted to MCU format: %lu bytes\r\n", g_mcu_buffer_size);
-
-    /* Register callbacks */
-    HAL_JPEG_RegisterCallback(hjpeg, HAL_JPEG_ENCODE_CPLT_CB_ID, JPEG_Encode_Complete_Callback);
-    HAL_JPEG_RegisterCallback(hjpeg, HAL_JPEG_ERROR_CB_ID, JPEG_Error_Callback);
-
-    /* Start JPEG encoding with DMA */
-    g_encoded_jpeg_size = 0;
-    status = HAL_JPEG_Encode_DMA(hjpeg, g_mcu_buffer, g_mcu_buffer_size, 
-                                  jpeg_output_buffer, max_output_size);
-    if (status != HAL_OK) {
-        uprintf("JPEG_Encode_RGB565: HAL_JPEG_Encode_DMA failed (status=%d)\r\n", status);
-        return 0;
-    }
-
-    /* Wait for encoding to complete */
-    uint32_t timeout = HAL_GetTick() + 5000;  /* 5 second timeout */
-    while (HAL_JPEG_GetState(hjpeg) == HAL_JPEG_STATE_BUSY_ENCODING) {
-        if (HAL_GetTick() > timeout) {
-            uprintf("JPEG_Encode_RGB565: Encoding timeout\r\n");
-            HAL_JPEG_Abort(hjpeg);
-            return 0;
-        }
-        osDelay(1);
-    }
-
-    if (HAL_JPEG_GetState(hjpeg) != HAL_JPEG_STATE_READY) {
-        uprintf("JPEG_Encode_RGB565: Invalid JPEG state after encoding (state=%d)\r\n", 
-                HAL_JPEG_GetState(hjpeg));
-        return 0;
-    }
-
-    uprintf("JPEG encoding completed successfully: %lu bytes\r\n", g_encoded_jpeg_size);
-    return g_encoded_jpeg_size;
+  (void)hjpeg;
+  
+  /* Signal that encoding is complete */
+  g_encoding_complete = 1;
 }
 
-uint32_t JPEG_Get_Encoded_Size(void)
+/**
+  * @brief  JPEG data callback for continuous encoding
+  * @param  hjpeg: JPEG handle
+  * @param  NbDecodedData: Number of decoded data bytes
+  * @retval None
+  */
+void HAL_JPEG_GetDataCallback(JPEG_HandleTypeDef *hjpeg, uint32_t NbDecodedData)
 {
-    return g_encoded_jpeg_size;
+  (void)NbDecodedData;
+
+  uint32_t nextBytes = FillMcuChunk(src_in_progress, g_ycbcrMcuBuffer, JPEG_MCU_CHUNK_COUNT);
+  HAL_JPEG_ConfigInputBuffer(hjpeg, g_ycbcrMcuBuffer, nextBytes);
+}
+
+/**
+  * @brief  JPEG data ready callback
+  * @param  hjpeg: JPEG handle
+  * @param  pDataOut: Output data pointer
+  * @param  OutDataLength: Output data length
+  * @retval None
+  */
+void HAL_JPEG_DataReadyCallback(JPEG_HandleTypeDef *hjpeg, uint8_t *pDataOut, uint32_t OutDataLength)
+{
+  (void)hjpeg;
+  (void)pDataOut;
+  
+  /* Accumulate the total encoded JPEG size */
+  g_jpegEncodedSize += OutDataLength;
 }

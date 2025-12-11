@@ -200,6 +200,7 @@ SECTIONS
   {
     . = ALIGN(4);
     *(.framebuffer)
+    *(.jpeg_output)
     . = ALIGN(4);
   } >RAM
 

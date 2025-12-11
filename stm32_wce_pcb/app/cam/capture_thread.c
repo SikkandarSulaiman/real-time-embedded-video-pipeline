@@ -20,6 +20,7 @@ extern volatile uint32_t dma_bytes_copied;
 extern SPI_HandleTypeDef hspi2;
 extern I2C_HandleTypeDef hi2c1;
 extern TIM_HandleTypeDef htim2;
+extern JPEG_HandleTypeDef hjpeg;
 
 static void turn_off_cmos(void);
 static void turn_on_cmos(void);
@@ -40,7 +41,7 @@ static void capture_timer_callback(void *argument);
 #define FRAME_BUFFER_SIZE  (41*1024) // 164KB
 #define CAPTURE_QUEUE_SIZE 8
 #define JPEG_QUALITY 75
-#define JPEG_OUTPUT_SIZE (128*1024)
+#define JPEG_OUTPUT_SIZE (64*1024)
 
 #if defined(IMG_RES_QVGA)
 #define IMG_WIDTH  320
@@ -64,6 +65,7 @@ static void capture_timer_callback(void *argument);
 #define CMOS_STOP_CAPTURE()             ov5640_write_reg(0x4202, 0x0F)
 
 __attribute__((section(".framebuffer"))) static uint32_t framebuffer[2][FRAME_BUFFER_SIZE];
+__attribute__((section(".jpeg_output"))) static uint8_t jpeg_output_buffer[JPEG_OUTPUT_SIZE];
 static osMessageQueueId_t capture_queue = NULL;
 static osTimerId_t capture_timer = NULL;
 static osTimerId_t fps_timer = NULL;
@@ -92,13 +94,13 @@ static capture_state_t capture_state = {
 void notify_frame_rx(uint32_t frame_size)
 {
     MSG_T put_msg;
-    osStatus_t status;
+    osStatus_t os_status;
 
     msg_init(&put_msg);
     put_msg.msg_id = MSG_NOTIFY_DCMI_FRAME_READY;
     put_msg.val_u32 = frame_size;
-    status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
-    if (osOK != status) {
+    os_status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
+    if (osOK != os_status) {
         uprintf("%s:%d, Failed to post message to capture queue\r\n", __func__, __LINE__);
     }
 }
@@ -120,7 +122,7 @@ static void fps_timer_callback(void *argument)
 static void put_capture_frame_msg(uint8_t next_buf)
 {
     MSG_T put_msg;
-    osStatus_t status;
+    osStatus_t os_status;
 
     msg_init(&put_msg);
     put_msg.msg_id = MSG_CAPTURE_FRAME;
@@ -129,8 +131,8 @@ static void put_capture_frame_msg(uint8_t next_buf)
         put_msg.buf_index.val = capture_state.pivot & 1;
         ++capture_state.pivot;
     }
-    status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
-    if (osOK != status) {
+    os_status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
+    if (osOK != os_status) {
         uprintf("%s:%d, Failed to post message to capture queue\r\n", __func__, __LINE__);
     }
 }
@@ -138,12 +140,12 @@ static void put_capture_frame_msg(uint8_t next_buf)
 static void put_new_msg_with_id(MSG_ID_T msg_id)
 {
     MSG_T put_msg;
-    osStatus_t status;
+    osStatus_t os_status;
 
     msg_init(&put_msg);
     put_msg.msg_id = msg_id;
-    status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
-    if (osOK != status) {
+    os_status = osMessageQueuePut(capture_queue, &put_msg, 0, 0);
+    if (osOK != os_status) {
         uprintf("%s:%d, Failed to post message to capture queue\r\n", __func__, __LINE__);
     }
 }
@@ -175,7 +177,8 @@ static void turn_on_cmos(void)
 void capture_thread_entry(void* argument)
 {
     MSG_T rx_msg;
-    osStatus_t status;
+    osStatus_t os_status;
+    HAL_StatusTypeDef hal_status;
 
     /* TIM2 used for delay_us() function */
     HAL_TIM_Base_Start(&htim2);
@@ -241,8 +244,8 @@ void capture_thread_entry(void* argument)
     capture_state.last_cap_start_tick = HAL_GetTick();
 
     while (1) {
-        status = osMessageQueueGet(capture_queue, &rx_msg, NULL, osWaitForever);
-        if (osOK == status) {
+        os_status = osMessageQueueGet(capture_queue, &rx_msg, NULL, osWaitForever);
+        if (osOK == os_status) {
             switch (rx_msg.msg_id) {
                 case MSG_CAPTURE_FRAME:
                     volatile uint32_t ticks = HAL_GetTick();
@@ -292,7 +295,10 @@ void capture_thread_entry(void* argument)
                         // turn_off_cmos();
                     }
                     ++capture_state.frame_count;
-                    request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);
+                    hal_status = JPEG_EncodeImage(&hjpeg, (uint8_t *)framebuffer[recvd_buf_index], jpeg_output_buffer, JPEG_OUTPUT_SIZE, &frame_size);
+                    if (hal_status != HAL_OK) break;
+                    request_frame_tx(jpeg_output_buffer, frame_size);
+                    // request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);
                     HAL_GPIO_WritePin(GPIOD, recvd_buf_index ? GPIO_PIN_12 : GPIO_PIN_13, GPIO_PIN_RESET);
                     if (capture_state.is_periodic_capature_on) {
                         async_tx_wait();
