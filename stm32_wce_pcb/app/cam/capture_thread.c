@@ -30,6 +30,7 @@ static void capture_timer_callback(void *argument);
 
 /* Format selection: 0=RGB565, 1=JPEG, 2=YUV422 */
 #define ACTIVE_CAPTURE_FORMAT 2
+#define HW_JPEG_ENCODE 1
 #if ACTIVE_CAPTURE_FORMAT == 1
 #define IMG_RES_VGA
 #else
@@ -65,7 +66,7 @@ static void capture_timer_callback(void *argument);
 #define CMOS_STOP_CAPTURE()             ov5640_write_reg(0x4202, 0x0F)
 
 __attribute__((section(".framebuffer"))) static uint32_t framebuffer[2][FRAME_BUFFER_SIZE];
-__attribute__((section(".jpeg_output"))) static uint8_t jpeg_output_buffer[JPEG_OUTPUT_SIZE];
+__attribute__((section(".jpeg_output"))) static uint8_t jpeg_output_buffer[2][JPEG_OUTPUT_SIZE];
 static osMessageQueueId_t capture_queue = NULL;
 static osTimerId_t capture_timer = NULL;
 static osTimerId_t fps_timer = NULL;
@@ -295,10 +296,14 @@ void capture_thread_entry(void* argument)
                         // turn_off_cmos();
                     }
                     ++capture_state.frame_count;
-                    hal_status = JPEG_EncodeImage(&hjpeg, (uint8_t *)framebuffer[recvd_buf_index], jpeg_output_buffer, JPEG_OUTPUT_SIZE, &frame_size);
+#if ACTIVE_CAPTURE_FORMAT == 2 && HW_JPEG_ENCODE == 1
+                    hal_status = JPEG_EncodeImage(&hjpeg, (uint8_t *)framebuffer[recvd_buf_index], jpeg_output_buffer[recvd_buf_index], JPEG_OUTPUT_SIZE, &frame_size);
                     if (hal_status != HAL_OK) break;
-                    request_frame_tx(jpeg_output_buffer, frame_size);
-                    // request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);
+                    SCB_CleanDCache_by_Addr((uint32_t*)jpeg_output_buffer[recvd_buf_index], frame_size);
+                    request_frame_tx(jpeg_output_buffer[recvd_buf_index], frame_size);
+#else
+                    request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);
+#endif
                     HAL_GPIO_WritePin(GPIOD, recvd_buf_index ? GPIO_PIN_12 : GPIO_PIN_13, GPIO_PIN_RESET);
                     if (capture_state.is_periodic_capature_on) {
                         async_tx_wait();
