@@ -44,7 +44,18 @@ static void command_controller_thread(void *, void *, void *)
 		if (cmd.type == APP_CMD_INTERNAL_RSSI) {
 			const struct channel *pc_tx = pc_tx_channel();
 			if (pc_tx && pc_tx->ops && pc_tx->ops->send && (pc_tx->caps & CAP_CMD_TX)) {
-				pc_tx->ops->send(pc_tx->ctx, cmd.payload, cmd.len, CH_PAYLOAD_CMD, MSG_PRIO_HIGH);
+				struct chan_msg msg = {
+					.buf = cmd.payload,
+					.len = cmd.len,
+					.payload_type = CH_PAYLOAD_CMD,
+					.priority = MSG_PRIO_HIGH,
+					.send_done = NULL,
+					.send_cb = NULL,
+					.user_data = NULL,
+				};
+				atomic_set(&msg.status, CHAN_MSG_PENDING);
+
+				pc_tx->ops->send(pc_tx->ctx, &msg);
 			}
 			continue;
 		}
@@ -60,7 +71,18 @@ static void command_controller_thread(void *, void *, void *)
 			if (tx->kind == cmd.src) {
 				continue;
 			}
-			tx->ops->send(tx->ctx, cmd.payload, cmd.len, CH_PAYLOAD_CMD, 0x80);
+			struct chan_msg msg = {
+				.buf = cmd.payload,
+				.len = cmd.len,
+				.payload_type = CH_PAYLOAD_CMD,
+				.priority = 0x80,
+				.send_done = NULL,
+				.send_cb = NULL,
+				.user_data = NULL,
+			};
+			atomic_set(&msg.status, CHAN_MSG_PENDING);
+
+			tx->ops->send(tx->ctx, &msg);
 		}
 	}
 }

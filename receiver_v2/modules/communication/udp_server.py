@@ -6,7 +6,7 @@ Handles UDP communication with camera devices.
 Protocol (SERVER MODE - PC acts as UDP receiver, nRF acts as UDP sender):
   1. PC binds to local port and waits for datagrams
   2. nRF sends frames via UDP to PC address:port
-  3. Frame format: delimiter-based [FF AA ... FF BB]
+  3. Frame format: [4-byte size (little-endian, uint32_t)][frame_data]
 """
 
 import socket
@@ -55,12 +55,12 @@ class UdpServer(BaseSocketClient):
         self.running = True
         self.last_sender_address = None  # Track last sender for sending commands back
 
-        # 3-byte size protocol (same as TCP)
+        # 4-byte size protocol (little-endian uint32_t, same as TCP/nRF)
         self._buf = bytearray()
         self._max_frame = MAX_FRAME_SIZE  # 10MB limit to prevent memory explosion
 
     def run(self) -> None:
-        """Main reception loop - 3-byte size protocol."""
+        """Main reception loop - 4-byte size protocol (little-endian)."""
         try:
             while self.running:
                 try:
@@ -75,7 +75,7 @@ class UdpServer(BaseSocketClient):
 
                 self._buf.extend(data)
 
-                # Try to extract frames using 3-byte size protocol
+                # Try to extract frames using 4-byte size protocol (little-endian)
                 extracted = True
                 while extracted:
                     extracted = self._try_extract_sized_frame()
@@ -88,18 +88,18 @@ class UdpServer(BaseSocketClient):
 
     def _try_extract_sized_frame(self) -> bool:
         """
-        Extract frame using 3-byte size protocol (same as TCP).
-        Frame format: 3-byte size (big-endian) + frame data
+        Extract frame using 4-byte size protocol (little-endian, uint32_t).
+        Frame format: 4-byte size (little-endian) + frame data
         
         Returns:
             bool: True if a frame was extracted, False otherwise
         """
-        # Need at least 3 bytes for size
-        if len(self._buf) < 3:
+        # Need at least 4 bytes for size
+        if len(self._buf) < 4:
             return False
 
-        # Parse 3-byte size (big-endian)
-        frame_size = (self._buf[0] << 16) | (self._buf[1] << 8) | self._buf[2]
+        # Parse 4-byte size (little-endian), matching nRF uint32_t format
+        frame_size = int.from_bytes(self._buf[0:4], byteorder='little', signed=False)
         
         # Validate frame size
         if frame_size > self._max_frame or frame_size == 0:
@@ -108,13 +108,13 @@ class UdpServer(BaseSocketClient):
             return True
         
         # Check if full frame is available
-        total_needed = 3 + frame_size
+        total_needed = 4 + frame_size
         if len(self._buf) < total_needed:
             # Not enough data yet
             return False
         
-        # Extract frame (without 3-byte header)
-        frame_data = bytes(self._buf[3:total_needed])
+        # Extract frame (without 4-byte header)
+        frame_data = bytes(self._buf[4:total_needed])
         self.command_receiving_signal.emit(frame_data)
         
         # Remove processed data

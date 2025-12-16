@@ -43,7 +43,7 @@ static void net_event_handler(struct net_mgmt_event_callback *cb,
 
 int wifi_manager_request_up(void)
 {
-#if defined(CONFIG_WIFI_CREDENTIALS_STATIC)
+	/* Use static credentials from prj.conf */
 	struct wifi_connect_req_params cnx_params = {0};
 	cnx_params.ssid = CONFIG_WIFI_CREDENTIALS_STATIC_SSID;
 	cnx_params.ssid_length = strlen(CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
@@ -53,7 +53,8 @@ int wifi_manager_request_up(void)
 	cnx_params.security = WIFI_SECURITY_TYPE_PSK;
 	cnx_params.mfp = WIFI_MFP_OPTIONAL;
 	cnx_params.timeout = SYS_FOREVER_MS;
-#endif
+
+	LOG_INF("Connecting to WiFi: SSID=%s", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
 
 	struct net_if *iface = net_if_get_first_wifi();
 	if (!iface) {
@@ -61,14 +62,20 @@ int wifi_manager_request_up(void)
 		return -ENODEV;
 	}
 
-#if defined(CONFIG_WIFI_CREDENTIALS_STATIC)
 	int err = net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &cnx_params, sizeof(cnx_params));
 	if (err) {
 		LOG_ERR("WiFi connect failed: %d", err);
 		return err;
 	}
-#endif
 	return 0;
+}
+
+int wait_for_wifi_up(k_timeout_t timeout)
+{
+	if (k_sem_take(&wifi_ready_sem, timeout) == 0) {
+		return 0;
+	}
+	return -ETIMEDOUT;
 }
 
 int wifi_manager_request_down(void)

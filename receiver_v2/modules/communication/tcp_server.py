@@ -7,7 +7,7 @@ Protocol (SERVER MODE - PC acts as TCP server, nRF acts as TCP client):
   1. PC binds to local port and listens for incoming connections
   2. nRF (camera) connects to PC when ready
   3. PC accepts connection and receives frames
-  4. Frame format from nRF: [3-byte size][frame_data]
+  4. Frame format from nRF: [4-byte size (little-endian)][frame_data]
   5. PC can send commands back to nRF
 """
 
@@ -31,8 +31,8 @@ class TcpServer(BaseSocketClient):
     Server flow (PC acts as SERVER, nRF acts as CLIENT):
     1. On WiFi Connect: Bind to local port and listen for connections
     2. Wait for nRF camera to connect
-    3. Accept connection and start receiving frames
-    4. Frame protocol: 3-byte size (little-endian) + frame_data
+    3. Accept connection and start receiving frames IMMEDIATELY
+    4. Frame protocol: 4-byte size (little-endian, uint32_t) + frame_data
     5. Can send commands back to nRF
     """
 
@@ -160,19 +160,19 @@ class TcpServer(BaseSocketClient):
 
         try:
             while self.running and self.streaming:
-                # Frame protocol: 3-byte size (little-endian) + frame_data
-                # Step 1: Receive 3-byte frame size
-                print("[TCP Server] Waiting for frame size (3 bytes)...")
-                size_bytes = self._recv_exact(3)
+                # Frame protocol: 4-byte size (little-endian) + frame_data
+                # Step 1: Receive 4-byte frame size (uint32_t from nRF)
+                print("[TCP Server] Waiting for frame size (4 bytes)...")
+                size_bytes = self._recv_exact(4)
 
                 if size_bytes is None:
                     print("[TCP Server] Failed to receive frame size")
                     break
 
-                print(f"[TCP Server] Received frame size bytes: {size_bytes.hex()}")
+                print(f"[TCP Server] Received frame size bytes: " + ' '.join(f'{b:02X}' for b in size_bytes))
                 
-                # Convert 3-byte little-endian to integer
-                frame_size = int.from_bytes(size_bytes, byteorder='big', signed=False)
+                # Convert 4-byte little-endian to integer (matches nRF uint32_t)
+                frame_size = int.from_bytes(size_bytes, byteorder='little', signed=False)
                 print(f"[TCP Server] Expecting Frame size: {frame_size} bytes")
 
                 # Validate frame size
@@ -201,6 +201,9 @@ class TcpServer(BaseSocketClient):
                     print(f"[TCP Server] {error_msg}")
                     self.connection_error.emit(error_msg)
                     break
+
+                print(''.join(f"{b:02X} " for b in frame_data[:10]))
+                print(''.join(f"{b:02X} " for b in frame_data[-20:]))
 
                 # Step 3: Emit the complete frame
                 frames_received += 1

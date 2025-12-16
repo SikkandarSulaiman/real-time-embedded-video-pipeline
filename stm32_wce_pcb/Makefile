@@ -93,7 +93,6 @@ app/cam/capture_thread.c \
 app/comm/tx_thread.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
-app/message/message.c \
 Core/Src/gpio.c \
 Core/Src/dcmi.c \
 Core/Src/dma.c \
@@ -105,7 +104,8 @@ Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_jpeg.c \
 Utilities/JPEG/jpeg_utils.c \
 Core/Src/mdma.c \
 app/cam/jpeg_encoder.c \
-app/cam/DARELAB_YUV422.c
+app/cam/DARELAB_YUV422.c \
+../common/message/message.c
 
 
 # ASM sources
@@ -183,7 +183,7 @@ C_INCLUDES =  \
 -Iapp/utils \
 -Iapp/cam \
 -Iapp/comm \
--Iapp/message \
+-I../common/message \
 -IUtilities/JPEG
 
 

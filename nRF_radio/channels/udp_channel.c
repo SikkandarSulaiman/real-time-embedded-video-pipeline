@@ -24,20 +24,20 @@ static struct udp_channel_state udp_state = {
 	.peer_set = false,
 };
 
-static int udp_send(void *ctx, const uint8_t *buf, uint16_t len,
-		    enum channel_payload_type type, uint8_t priority)
+static int udp_send(void *ctx, struct chan_msg *msg)
 {
 	struct udp_channel_state *s = ctx;
 	if (!s->peer_set) {
 		return -ENOTCONN;
 	}
-	struct chan_msg msg = {
-		.buf = buf,
-		.len = len,
-		.payload_type = type,
-		.priority = priority,
-	};
-	return k_msgq_put(s->q, &msg, K_NO_WAIT);
+	if (!msg || !msg->buf || msg->len == 0) {
+		return -EINVAL;
+	}
+	
+	/* Initialize status */
+	atomic_set(&msg->status, CHAN_MSG_PENDING);
+	
+	return k_msgq_put(s->q, msg, K_NO_WAIT);
 }
 
 static void udp_channel_thread(void *, void *, void *)
@@ -82,15 +82,39 @@ static void udp_channel_thread(void *, void *, void *)
 		if (k_msgq_get(udp_state.q, &msg, K_NO_WAIT) == 0) {
 			if (!udp_state.peer_set) {
 				LOG_WRN("udp peer not set; drop tx");
+				atomic_set(&msg.status, CHAN_MSG_FAILED);
 			} else if (msg.buf && msg.len) {
-				ssize_t s = sendto(udp_state.sock, msg.buf, msg.len, 0,
+				atomic_set(&msg.status, CHAN_MSG_SENDING);
+				
+				ssize_t sent = sendto(udp_state.sock, msg.buf, msg.len, 0,
 						   (struct sockaddr *)&udp_state.peer, sizeof(udp_state.peer));
-				if (s < 0) {
+				if (sent < 0) {
 					LOG_ERR("udp send failed (%d)", errno);
+					atomic_set(&msg.status, CHAN_MSG_FAILED);
+				} else if ((uint16_t)sent == msg.len) {
+					LOG_INF("udp sent %d bytes", (int)sent);
+					atomic_set(&msg.status, CHAN_MSG_COMPLETE);
+					if (msg.send_cb != NULL) {
+						msg.send_cb(&msg, CHAN_MSG_COMPLETE);
+					}
+					if (msg.send_done != NULL) {
+						k_sem_give(msg.send_done);
+					}
+				}
+			} else {
+				/* UDP partial send (shouldn't happen) */
+				// LOG_WRN("udp partial send: %d/%d", (int)sent, msg.len);
+				atomic_set(&msg.status, CHAN_MSG_FAILED);
+
+				if (msg.send_cb != NULL) {
+					msg.send_cb(&msg, CHAN_MSG_FAILED);
+				}
+				if (msg.send_done != NULL) {
+					k_sem_give(msg.send_done);
 				}
 			}
 		} else {
-			k_sleep(K_MSEC(5));
+			k_sleep(K_MSEC(1));
 		}
 	}
 }

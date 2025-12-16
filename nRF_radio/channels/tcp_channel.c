@@ -3,6 +3,7 @@
 #include <zephyr/net/socket.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include "channel_api.h"
 
 LOG_MODULE_REGISTER(tcp_channel, LOG_LEVEL_INF);
@@ -24,7 +25,7 @@ struct tcp_channel_state {
 	atomic_t enabled;
 };
 
-K_MSGQ_DEFINE(tcp_chan_q, sizeof(struct chan_msg), 8, 4);
+K_MSGQ_DEFINE(tcp_chan_q, sizeof(struct chan_msg), 32, 4);
 static struct tcp_channel_state tcp_state = {
 	.q = &tcp_chan_q,
 	.rx_cb = NULL,
@@ -61,20 +62,20 @@ int tcp_channel_connect(void)
 	return 0;
 }
 
-static int tcp_send(void *ctx, const uint8_t *buf, uint16_t len,
-		    enum channel_payload_type type, uint8_t priority)
+static int tcp_send(void *ctx, struct chan_msg *msg)
 {
 	struct tcp_channel_state *s = ctx;
 	if (s->sock_fd < 0) {
 		return -ENOTCONN;
 	}
-	struct chan_msg msg = {
-		.buf = buf,
-		.len = len,
-		.payload_type = type,
-		.priority = priority,
-	};
-	return k_msgq_put(s->q, &msg, K_NO_WAIT);
+	if (!msg || !msg->buf || msg->len == 0) {
+		return -EINVAL;
+	}
+	
+	/* Initialize status */
+	atomic_set(&msg->status, CHAN_MSG_PENDING);
+	
+	return k_msgq_put(s->q, msg, K_NO_WAIT);
 }
 
 static void tcp_register_cmd_rx(void *ctx, channel_cmd_rx_cb_t cb, void *user)
@@ -111,8 +112,9 @@ static int tcp_try_connect(struct tcp_channel_state *s)
 static void tcp_channel_thread(void *, void *, void *)
 {
 	struct chan_msg msg;
+#if 0
 	uint8_t rxbuf[TCP_RX_BUF_SIZE];
-
+#endif
 	for (;;) {
 		if (!atomic_get(&tcp_state.enabled)) {
 			if (tcp_state.sock_fd >= 0) {
@@ -125,23 +127,73 @@ static void tcp_channel_thread(void *, void *, void *)
 
 		if (tcp_state.sock_fd < 0) {
 			if (tcp_try_connect(&tcp_state) < 0) {
-				k_sleep(K_SECONDS(1));
+				k_sleep(K_MSEC(100));
 				continue;
 			}
 		}
 
 		while (k_msgq_get(tcp_state.q, &msg, K_NO_WAIT) == 0) {
 			if (tcp_state.sock_fd >= 0 && msg.buf && msg.len) {
-				ssize_t sent = send(tcp_state.sock_fd, msg.buf, msg.len, 0);
-				if (sent < 0) {
-					LOG_ERR("tcp send failed (%d)", errno);
-					close(tcp_state.sock_fd);
-					tcp_state.sock_fd = -1;
-					break;
+				/* Mark message as sending */
+				atomic_set(&msg.status, CHAN_MSG_SENDING);
+				
+				/* Send all bytes, handling partial sends */
+				uint16_t total_sent = 0;
+				int retries = 0;
+				const int MAX_RETRIES = 3;
+				
+				while (total_sent < msg.len) {
+					ssize_t sent = send(tcp_state.sock_fd, 
+							   msg.buf + total_sent, 
+							   msg.len - total_sent, 0);
+					
+					if (sent > 0) {
+						total_sent += sent;
+					} else if (sent == 0) {
+						/* Send returned 0, connection may be closing */
+						LOG_WRN("tcp send returned 0 at %d/%d bytes", 
+							total_sent, msg.len);
+						break;
+					} else {
+						/* sent < 0: error */
+						if (errno == EAGAIN || errno == EWOULDBLOCK) {
+							retries++;
+							if (retries > MAX_RETRIES) {
+								LOG_ERR("tcp send timeout (%d retries)", retries);
+								close(tcp_state.sock_fd);
+								tcp_state.sock_fd = -1;
+								break;
+							}
+							k_sleep(K_USEC(100));
+						} else {
+							LOG_ERR("tcp send failed at %d/%d bytes (%d)", 
+								total_sent, msg.len, errno);
+							close(tcp_state.sock_fd);
+							tcp_state.sock_fd = -1;
+							break;
+						}
+					}
+				}
+				
+				/* Determine final status */
+				enum chan_msg_status final_status = CHAN_MSG_FAILED;
+				if (total_sent == msg.len) {
+					final_status = CHAN_MSG_COMPLETE;
+				}
+				
+				atomic_set(&msg.status, final_status);
+				
+				/* Signal completion via callback or semaphore */
+				if (msg.send_cb != NULL) {
+					msg.send_cb(&msg, final_status);
+				}
+				if (msg.send_done != NULL) {
+					k_sem_give(msg.send_done);
 				}
 			}
 		}
 
+#if 0
 		ssize_t r = recv(tcp_state.sock_fd, rxbuf, sizeof(rxbuf), MSG_DONTWAIT);
 		if (r > 0) {
 			if (tcp_state.rx_cb) {
@@ -158,8 +210,8 @@ static void tcp_channel_thread(void *, void *, void *)
 				tcp_state.sock_fd = -1;
 			}
 		}
+#endif
 
-		k_sleep(K_MSEC(5));
 	}
 }
 

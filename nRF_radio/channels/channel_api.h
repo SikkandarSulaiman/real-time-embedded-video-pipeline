@@ -29,9 +29,45 @@ typedef void (*channel_cmd_rx_cb_t)(enum channel_kind src,
 				    uint16_t len,
 				    void *user);
 
+/* Message send completion status */
+enum chan_msg_status {
+	CHAN_MSG_PENDING = 0,    /* Queued, not sent yet */
+	CHAN_MSG_SENDING = 1,    /* Currently being transmitted */
+	CHAN_MSG_COMPLETE = 2,   /* Successfully sent all data */
+	CHAN_MSG_FAILED = 3      /* Send failed (error) */
+};
+
+/* Forward declaration for callback typedef */
+struct chan_msg;
+
+/* Completion callback: called when send completes (async mode) */
+typedef void (*chan_send_complete_cb)(struct chan_msg *msg, int status);
+
+/* Message structure with hybrid synchronization (blocking, async, or polling) */
+struct chan_msg {
+	const uint8_t *buf;
+	uint16_t len;
+	enum channel_payload_type payload_type;
+	uint8_t priority;
+	
+	/* BLOCKING mode: Use semaphore for synchronous waits */
+	/* Set to NULL for non-blocking operation */
+	struct k_sem *send_done;
+	
+	/* ASYNC mode: Use callback for event notification */
+	/* Called by channel thread when send completes (optional) */
+	/* If set, called instead of just signaling semaphore */
+	chan_send_complete_cb send_cb;
+	
+	/* User context for callback: passed as-is to send_cb */
+	void *user_data;
+	
+	/* STATUS mode: Poll for non-blocking send status */
+	atomic_t status;       /* PENDING, SENDING, COMPLETE, FAILED (chan_msg_status) */
+};
+
 struct channel_ops {
-	int (*send)(void *ctx, const uint8_t *buf, uint16_t len,
-		    enum channel_payload_type type, uint8_t priority);
+	int (*send)(void *ctx, struct chan_msg *msg);
 	int (*read)(void *ctx, uint8_t *buf, uint16_t len,
 		    enum channel_payload_type type, uint8_t priority);
 	void (*register_cmd_rx)(void *ctx, channel_cmd_rx_cb_t cb, void *user);
@@ -42,13 +78,6 @@ struct channel {
 	uint8_t caps;
 	const struct channel_ops *ops;
 	void *ctx;
-};
-
-struct chan_msg {
-	const uint8_t *buf;
-	uint16_t len;
-	enum channel_payload_type payload_type;
-	uint8_t priority;
 };
 
 /* Channel instances */

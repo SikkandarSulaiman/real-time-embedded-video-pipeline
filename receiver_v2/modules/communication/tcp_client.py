@@ -1,44 +1,47 @@
 #!/usr/bin/env python3
 """
 TCP socket communication module for WiFi-BLE Video Transfer application.
-Handles TCP communication with camera devices using frame size protocol.
+Handles TCP communication with camera devices using a size-prefixed frame format.
 
 Protocol (SERVER MODE - PC acts as TCP server, nRF acts as TCP client):
   1. PC binds to local port and listens for incoming connections
   2. nRF (camera) connects to PC when ready
   3. PC accepts connection and receives frames
-  4. Frame format from nRF: [3-byte size][frame_data]
+  4. Frame format from nRF: [4-byte size (LE)][frame_data]
   5. PC can send commands back to nRF
 """
 
 import socket
-import struct
-import time
 from typing import Optional
 from PyQt5.QtCore import pyqtSignal
 
 from .base_socket_client import BaseSocketClient
 from ..config import (
-    DEFAULT_CAM_ADDRESS, DEFAULT_CAM_PORT, DEFAULT_LOCAL_PORT,
-    MAX_FRAME_SIZE
+    DEFAULT_CAM_ADDRESS,
+    DEFAULT_CAM_PORT,
+    DEFAULT_LOCAL_PORT,
+    MAX_FRAME_SIZE,
 )
 
 
 class TcpClient(BaseSocketClient):
     """
     TCP socket server for communication with camera devices.
-    
+
     Server flow (PC acts as SERVER, nRF acts as CLIENT):
     1. On WiFi Connect: Bind to local port and listen for connections
     2. Wait for nRF camera to connect
     3. Accept connection and start receiving frames
-    4. Frame protocol: 3-byte size (little-endian) + frame_data
+    4. Frame protocol: 4-byte size (little-endian) + frame_data
     5. Can send commands back to nRF
     """
 
-    def __init__(self, cam_address: str = DEFAULT_CAM_ADDRESS,
-                 cam_port: int = DEFAULT_CAM_PORT,
-                 local_port: int = DEFAULT_LOCAL_PORT):
+    def __init__(
+        self,
+        cam_address: str = DEFAULT_CAM_ADDRESS,
+        cam_port: int = DEFAULT_CAM_PORT,
+        local_port: int = DEFAULT_LOCAL_PORT,
+    ):
         """
         Initialize TCP socket server.
 
@@ -52,6 +55,7 @@ class TcpClient(BaseSocketClient):
         self.server_socket: Optional[socket.socket] = None
         self.pc_socket: Optional[socket.socket] = None  # Client connection from nRF
         self.streaming = True  # Always stream once connected
+        self._client_address: Optional[tuple[str, int]] = None
 
         self._max_frame_size = MAX_FRAME_SIZE
         self._accept_timeout = 30.0  # 30 seconds to wait for nRF connection
@@ -66,17 +70,19 @@ class TcpClient(BaseSocketClient):
         try:
             self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            
+
             # Bind to all interfaces on the local port
-            self.server_socket.bind(('0.0.0.0', self.local_port))
+            self.server_socket.bind(("0.0.0.0", self.local_port))
             self.server_socket.listen(1)  # Only need 1 connection (nRF camera)
             self.server_socket.settimeout(self._accept_timeout)
-            
-            print(f"[TCP Server] ✓ Listening on 0.0.0.0:{self.local_port}, waiting for nRF camera to connect...")
+
+            print(
+                f"[TCP Server] Listening on 0.0.0.0:{self.local_port}, waiting for nRF camera to connect..."
+            )
             return True
-            
+
         except Exception as e:
-            print(f"[TCP Server] ✗ Failed to bind/listen: {type(e).__name__}: {e}")
+            print(f"[TCP Server] Failed to bind/listen: {type(e).__name__}: {e}")
             if self.server_socket:
                 try:
                     self.server_socket.close()
@@ -93,18 +99,25 @@ class TcpClient(BaseSocketClient):
             bool: True if connection accepted, False otherwise
         """
         try:
-            print(f"[TCP Server] Waiting for nRF camera to connect (timeout: {self._accept_timeout}s)...")
+            print(
+                f"[TCP Server] Waiting for nRF camera to connect (timeout: {self._accept_timeout}s)..."
+            )
             self.pc_socket, client_address = self.server_socket.accept()
             self.pc_socket.settimeout(5.0)  # 5 second timeout for recv operations
-            
-            print(f"[TCP Server] ✓ Camera connected from {client_address[0]}:{client_address[1]}")
+            self._client_address = client_address
+
+            print(
+                f"[TCP Server] Camera connected from {client_address[0]}:{client_address[1]}"
+            )
             return True
-            
+
         except socket.timeout:
-            print(f"[TCP Server] ✗ Timeout waiting for camera connection")
+            print(f"[TCP Server] Timeout waiting for camera connection")
             return False
         except Exception as e:
-            print(f"[TCP Server] ✗ Failed to accept connection: {type(e).__name__}: {e}")
+            print(
+                f"[TCP Server] Failed to accept connection: {type(e).__name__}: {e}"
+            )
             return False
 
     def _recv_exact(self, num_bytes: int) -> Optional[bytes]:
@@ -128,7 +141,9 @@ class TcpClient(BaseSocketClient):
                 data.extend(chunk)
                 print(f"[TCP] Received {len(chunk)}/{rx_len} bytes")
             except socket.timeout:
-                print(f"[TCP] Timeout receiving data (got {len(data)}/{num_bytes} bytes)")
+                print(
+                    f"[TCP] Timeout receiving data (got {len(data)}/{num_bytes} bytes)"
+                )
                 return None
             except Exception as e:
                 print(f"[TCP] Error receiving data: {e}")
@@ -159,20 +174,15 @@ class TcpClient(BaseSocketClient):
 
         try:
             while self.running and self.streaming:
-                # Frame protocol: 3-byte size (little-endian) + frame_data
-                # Step 1: Receive 3-byte frame size
-                print("[TCP Server] Waiting for frame size (3 bytes)...")
-                size_bytes = self._recv_exact(3)
+                # Frame protocol: 4-byte size (little-endian) + frame_data
+                size_bytes = self._recv_exact(4)
 
                 if size_bytes is None:
                     print("[TCP Server] Failed to receive frame size")
                     break
 
-                print(f"[TCP Server] Received frame size bytes: {size_bytes.hex()}")
-                
-                # Convert 3-byte little-endian to integer
-                frame_size = int.from_bytes(size_bytes, byteorder='little', signed=False)
-                print(f"[TCP Server] Expecting Frame size: {frame_size} bytes")
+                frame_size = int.from_bytes(size_bytes, byteorder="little", signed=False)
+                print(f"[TCP Server] Expecting frame size: {frame_size} bytes")
 
                 # Validate frame size
                 if frame_size == 0:
@@ -180,13 +190,14 @@ class TcpClient(BaseSocketClient):
                     continue
 
                 if frame_size > self._max_frame_size:
-                    error_msg = f"Frame size {frame_size} exceeds max {self._max_frame_size}"
+                    error_msg = (
+                        f"Frame size {frame_size} exceeds max {self._max_frame_size}"
+                    )
                     print(f"[TCP Server] {error_msg}")
                     self.connection_error.emit(error_msg)
                     break
 
                 # Step 2: Receive frame data (exact number of bytes)
-                print(f"[TCP Server] Receiving {frame_size} bytes of frame data...")
                 frame_data = self._recv_exact(frame_size)
 
                 if frame_data is None:
@@ -196,14 +207,18 @@ class TcpClient(BaseSocketClient):
                     break
 
                 if len(frame_data) != frame_size:
-                    error_msg = f"Frame size mismatch: expected {frame_size}, got {len(frame_data)}"
+                    error_msg = (
+                        f"Frame size mismatch: expected {frame_size}, got {len(frame_data)}"
+                    )
                     print(f"[TCP Server] {error_msg}")
                     self.connection_error.emit(error_msg)
                     break
 
                 # Step 3: Emit the complete frame
                 frames_received += 1
-                print(f"[TCP Server] ✓ Frame {frames_received} received successfully ({len(frame_data)} bytes)")
+                print(
+                    f"[TCP Server] Frame {frames_received} received successfully ({len(frame_data)} bytes)"
+                )
                 self.command_receiving_signal.emit(frame_data)
 
         finally:
@@ -224,7 +239,7 @@ class TcpClient(BaseSocketClient):
             data = bytes.fromhex(hex_str.replace(" ", ""))
             self.pc_socket.send(data)
             print(f"[TCP Server] Sent command to nRF: {hex_str}")
-                
+
         except Exception as e:
             print(f"[TCP Server] Failed to send command: {e}")
 
@@ -232,7 +247,8 @@ class TcpClient(BaseSocketClient):
         """Stop the socket server and close connections."""
         self.running = False
         self.streaming = False
-        
+        self._client_address = None
+
         # Close client socket (nRF connection)
         try:
             if self.pc_socket:
@@ -241,7 +257,7 @@ class TcpClient(BaseSocketClient):
         except Exception:
             pass
         self.pc_socket = None
-        
+
         # Close server socket (listening socket)
         try:
             if self.server_socket:
@@ -254,12 +270,9 @@ class TcpClient(BaseSocketClient):
     def get_connection_info(self) -> dict:
         """Get current connection information."""
         return {
-            'local_port': self.local_port,
-            'running': self.running,
-            'streaming': self.streaming,
-            'protocol': 'TCP Server (nRF connects to PC)'
+            "local_port": self.local_port,
+            "running": self.running,
+            "streaming": self.streaming,
+            "protocol": "TCP Server (nRF connects to PC)",
+            "client": self._client_address,
         }
-
-
-
-

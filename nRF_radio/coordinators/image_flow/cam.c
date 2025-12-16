@@ -93,7 +93,7 @@ int app_cam_recv_frame_size(app_cam_image_t *cam_img) {
 		return err;
 	}
 	frame_size = (rx_frame_data[0] << 16) | (rx_frame_data[1] << 8) | rx_frame_data[2];
-	LOG_DBG("Frame size: %d bytes", frame_size);
+	/* Frame captured */
 
 	if ((frame_size < MIN_CAM_IMAGE_FRAME_SIZE) || (frame_size > MAX_CAM_IMAGE_FRAME_SIZE)) {
 		LOG_ERR("Frame size out of range %d", frame_size);
@@ -142,7 +142,7 @@ int app_cam_recv_next_chunk(app_cam_image_t *cam_img, uint16_t *chunk_len, void 
 	cam_img->recvd_size += txn_len;
 	cam_img->xfer_state = (cam_img->recvd_size < cam_img->frame_size) ? CAM_IMG_STATE_PROGRESS : CAM_IMG_STATE_COMPLETE;
 
-	LOG_DBG("Received %d bytes, total received: %d, remaining: %d", txn_len, cam_img->recvd_size, cam_img->frame_size - cam_img->recvd_size);
+	/* Progress tracking */
 	if (chunk_len) *chunk_len = txn_len;
 
 	return 0;

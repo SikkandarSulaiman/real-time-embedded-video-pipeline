@@ -146,19 +146,17 @@ static void spi_exec_thread(void *, void *, void *)
 	}
 }
 
-static int spi_channel_send(void *ctx, const uint8_t *buf, uint16_t len,
-		    enum channel_payload_type type, uint8_t priority)
+static int spi_channel_send(void *ctx, struct chan_msg *msg)
 {
-	ARG_UNUSED(type);
-	ARG_UNUSED(priority);
 	struct spi_channel_state *s = ctx;
-	struct chan_msg msg = {
-		.buf = buf,
-		.len = len,
-		.payload_type = type,
-		.priority = priority,
-	};
-	return k_msgq_put(s->q, &msg, K_NO_WAIT);
+	if (!msg || !msg->buf || msg->len == 0) {
+		return -EINVAL;
+	}
+	
+	/* Initialize status */
+	atomic_set(&msg->status, CHAN_MSG_PENDING);
+	
+	return k_msgq_put(s->q, msg, K_NO_WAIT);
 }
 
 static int spi_channel_read(void *ctx, uint8_t *buf, uint16_t len,
@@ -196,9 +194,23 @@ static void spi_channel_thread(void *, void *, void *)
 	for (;;) {
 		if (k_msgq_get(spi_state.q, &msg, K_NO_WAIT) == 0) {
 			if (msg.buf && msg.len) {
+				atomic_set(&msg.status, CHAN_MSG_SENDING);
+				
 				int ret = spi_write_internal(&hspim, (uint8_t *)msg.buf, msg.len);
 				if (ret < 0) {
 					LOG_ERR("spi channel write failed: %d", ret);
+					atomic_set(&msg.status, CHAN_MSG_FAILED);
+				} else {
+					LOG_INF("spi sent %u bytes", msg.len);
+					atomic_set(&msg.status, CHAN_MSG_COMPLETE);
+					
+					/* Notify if callback or semaphore set */
+					if (msg.send_cb != NULL) {
+						msg.send_cb(&msg, CHAN_MSG_COMPLETE);
+					}
+					if (msg.send_done != NULL) {
+						k_sem_give(msg.send_done);
+					}
 				}
 			}
 		} else {
@@ -208,7 +220,7 @@ static void spi_channel_thread(void *, void *, void *)
 					spi_state.rx_cb(CH_SPI, cmd_buf, sizeof(cmd_buf), spi_state.rx_user);
 				}
 			}
-			k_sleep(K_MSEC(2));
+			k_sleep(K_USEC(100));
 		}
 	}
 }

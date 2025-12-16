@@ -25,6 +25,7 @@ int main(void)
 #endif
 
 	LOG_INF("Starting %s (channel/controller architecture)", CONFIG_BOARD);
+	k_sleep(K_SECONDS(1)); /* Allow time for WPA SUPPLICANT init */
 
 	wifi_manager_init();
 	image_flow_coordinator.init();
@@ -36,6 +37,7 @@ int main(void)
 			continue;
 		}
 		k_sleep(K_MSEC(200));
+		wait_for_wifi_up(K_FOREVER);
 	}
 
 	image_flow_coordinator.set_rx_channel(&spi_channel);
