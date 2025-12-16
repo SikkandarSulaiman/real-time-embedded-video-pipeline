@@ -1,9 +1,9 @@
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
-  * @file    memorymap.h
-  * @brief   This file contains all the function prototypes for
-  *          the memorymap.c file
+  * File Name          : mdma.h
+  * Description        : This file contains all the function prototypes for
+  *                      the mdma.c file
   ******************************************************************************
   * @attention
   *
@@ -17,16 +17,19 @@
   ******************************************************************************
   */
 /* USER CODE END Header */
+
 /* Define to prevent recursive inclusion -------------------------------------*/
-#ifndef __MEMORYMAP_H__
-#define __MEMORYMAP_H__
+#ifndef __mdma_H
+#define __mdma_H
 
 #ifdef __cplusplus
-extern "C" {
+ extern "C" {
 #endif
 
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+
+/* MDMA transfer handles -----------------------------------------------------*/
 
 /* USER CODE BEGIN Includes */
 
@@ -36,6 +39,8 @@ extern "C" {
 
 /* USER CODE END Private defines */
 
+void MX_MDMA_Init(void);
+
 /* USER CODE BEGIN Prototypes */
 
 /* USER CODE END Prototypes */
@@ -44,5 +49,8 @@ extern "C" {
 }
 #endif
 
-#endif /* __MEMORYMAP_H__ */
+#endif /* __mdma_H */
 
+/**
+  * @}
+  */

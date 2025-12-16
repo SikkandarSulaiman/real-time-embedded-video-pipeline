@@ -38,6 +38,7 @@
 uint8_t ov5640_init(void);  
 void ov5640_jpeg_mode(void);
 void ov5640_rgb565_mode(void);
+void ov5640_yuv422_mode(void);
 void ov5640_exposure(uint8_t exposure);
 void ov5640_light_mode(uint8_t mode);
 void ov5640_color_saturation(uint8_t sat);

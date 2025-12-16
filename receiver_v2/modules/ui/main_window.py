@@ -6,25 +6,27 @@ Contains the main application window and UI logic.
 
 import os
 import sys
+import socket
 import configparser
+import time
 from datetime import datetime
 from typing import Optional
 
 from PIL import Image
 from PyQt5.QtCore import QThread, Qt
-from PyQt5.QtGui import QIcon, QPixmap, QImage, QDoubleValidator
+from PyQt5.QtGui import QIcon, QPixmap, QImage, QDoubleValidator, QPainter, QColor, QFont
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QSplitter, QGroupBox, QLabel, QLineEdit, QPushButton, QPlainTextEdit,
-    QMessageBox, QApplication
+    QMessageBox, QApplication, QComboBox
 )
 
 from ..config import image_config
 from ..config import DEBUG_FRAME_FILENAME
 from ..core.image_processing import ImageProcessor
 from ..communication.base_socket_client import BaseSocketClient
-from ..communication.udp_client import UdpClient
-from ..communication.tcp_client import TcpClient
+from ..communication.tcp_server import TcpServer
+from ..communication.udp_server import UdpServer
 from ..communication.ble_client import BLEWorker, BLE_AVAILABLE
 from ..ui.components import AspectRatioLabel
 from ..services.logging_service import LoggingService
@@ -54,19 +56,38 @@ class WifiCamHostGUI(QMainWindow):
         # Load configuration
         self.config = configparser.ConfigParser()
         self.config.read('config.ini')
-        target_ip = self.config.get('DEFAULT', 'TargetIP', fallback='192.168.1.1')
-        target_port = int(self.config.get('DEFAULT', 'TargetPort', fallback='60010'))
-        self.target_server = (target_ip, target_port)
         
         # Load image format from config
         self.image_format = self.config.get('DEFAULT', 'ImageFormat', fallback='RGB565').upper()
-        if self.image_format not in ['RGB565', 'JPEG']:
+        if self.image_format not in ['RGB565', 'YUV422', 'JPEG']:
             self.image_format = 'RGB565'
         
         # Load WiFi protocol from config
         self.wifi_protocol = self.config.get('DEFAULT', 'WiFiProtocol', fallback='TCP').upper()
         if self.wifi_protocol not in ['TCP', 'UDP']:
             self.wifi_protocol = 'TCP'
+        
+        # Load server port from config
+        self.server_port = self.config.getint('DEFAULT', 'ServerPort', fallback=60000)
+        
+        # Server listen address (selected from dropdown)
+        self.listen_address = '0.0.0.0'  # Default to all interfaces
+        
+        # Image configuration
+        self.image_config = image_config
+        
+        # Statistics tracking
+        self.stats_frame_count = 0
+        self.stats_total_bytes = 0
+        self.stats_last_second_frames = 0
+        self.stats_last_second_bytes = 0
+        self.stats_last_time = time.time()
+        self.stats_current_fps = 0.0
+        self.stats_current_throughput = 0.0
+        self.stats_cumulative_frames = 0
+        self.stats_cumulative_bytes = 0
+        self.stats_cumulative_start_time = time.time()
+        self.stats_socket_connected = False
 
         # Initialize components
         self.client: Optional[BaseSocketClient] = None
@@ -182,23 +203,54 @@ class WifiCamHostGUI(QMainWindow):
         wlyt.setVerticalSpacing(6)
         wlyt.setContentsMargins(8, 10, 8, 8)
 
-        lbl_addr = QLabel("Target WiFi Camera Address")
-        self.target_server_entry = QLineEdit(f"{self.target_server[0]}:{self.target_server[1]}")
-        self.target_server_entry.setPlaceholderText("ip:port")
-        self.target_server_entry.textChanged.connect(self._update_target_server)
-        self.target_server_entry.setClearButtonEnabled(True)
+        lbl_interface = QLabel("Listen on Network Interface")
+        self.combo_network_interface = QComboBox()
+        self.combo_network_interface.setEditable(False)
+        self._populate_network_interfaces()
 
-        btn_wifi_connect = QPushButton("Wi-Fi Connect")
-        btn_wifi_connect.clicked.connect(self._on_wifi_connect_clicked)
-        btn_wifi_disconnect = QPushButton("Wi-Fi Disconnect")
-        btn_wifi_disconnect.clicked.connect(self._on_wifi_disconnect_clicked)
+        self.btn_start_listen = QPushButton(f"Start {self.wifi_protocol} Listen")
+        self.btn_start_listen.clicked.connect(self._on_wifi_connect_clicked)
+        self.btn_stop_listen = QPushButton(f"Stop {self.wifi_protocol} Listen")
+        self.btn_stop_listen.clicked.connect(self._on_wifi_disconnect_clicked)
 
-        wlyt.addWidget(lbl_addr, 0, 0, 1, 2)
-        wlyt.addWidget(self.target_server_entry, 1, 0, 1, 2)
-        wlyt.addWidget(btn_wifi_connect, 2, 0, 1, 1)
-        wlyt.addWidget(btn_wifi_disconnect, 2, 1, 1, 1)
+        wlyt.addWidget(lbl_interface, 0, 0, 1, 2)
+        wlyt.addWidget(self.combo_network_interface, 1, 0, 1, 2)
+        wlyt.addWidget(self.btn_start_listen, 2, 0, 1, 1)
+        wlyt.addWidget(self.btn_stop_listen, 2, 1, 1, 1)
 
         return wifi_box
+    
+    def _populate_network_interfaces(self) -> None:
+        """Populate the network interface dropdown with available IP addresses."""
+        self.combo_network_interface.clear()
+        
+        # Add "All interfaces" option first
+        self.combo_network_interface.addItem("All interfaces (0.0.0.0)", "0.0.0.0")
+        
+        try:
+            # Get hostname
+            hostname = socket.gethostname()
+            
+            # Get all IP addresses for this host
+            addr_info = socket.getaddrinfo(hostname, None)
+            
+            # Use a set to avoid duplicates
+            ip_addresses = set()
+            for info in addr_info:
+                ip = info[4][0]
+                # Only include IPv4 addresses, skip localhost
+                if ':' not in ip and ip != '127.0.0.1':
+                    ip_addresses.add(ip)
+            
+            # Add each unique IP address
+            for ip in sorted(ip_addresses):
+                self.combo_network_interface.addItem(f"{ip}", ip)
+                
+        except Exception as e:
+            self._log(f"[Network] Failed to enumerate interfaces: {e}")
+        
+        # Always add localhost as last option
+        self.combo_network_interface.addItem("Localhost (127.0.0.1)", "127.0.0.1")
 
     def _create_ble_section(self) -> QGroupBox:
         """Create BLE control section."""
@@ -432,22 +484,83 @@ class WifiCamHostGUI(QMainWindow):
     def _on_frame_received(self, frame_bytes: bytes) -> None:
         """Handle received frame from any source (BLE, TCP, UDP)."""
         try:
+            # Update statistics
+            self._update_stats(len(frame_bytes))
+            
             # Display based on configured image format
             if self.image_format == 'JPEG':
                 self._display_jpeg_frame(frame_bytes)
+            elif self.image_format == 'YUV422':
+                self._display_yuv422_frame(frame_bytes)
             else:  # RGB565
                 self._display_rgb565_frame(frame_bytes)
 
         except Exception as e:
             self._log(f"[Frame][ERR] {e}")
+    
+    def _update_stats(self, frame_size: int) -> None:
+        """Update FPS and throughput statistics."""
+        current_time = time.time()
+        
+        # Update counters
+        self.stats_frame_count += 1
+        self.stats_total_bytes += frame_size
+        self.stats_last_second_frames += 1
+        self.stats_last_second_bytes += frame_size
+        self.stats_cumulative_frames += 1
+        self.stats_cumulative_bytes += frame_size
+        
+        # Calculate instantaneous values every second
+        elapsed = current_time - self.stats_last_time
+        if elapsed >= 1.0:
+            self.stats_current_fps = self.stats_last_second_frames / elapsed
+            self.stats_current_throughput = (self.stats_last_second_bytes * 8) / (elapsed * 1000)  # kbps
+            
+            # Reset counters for next second
+            self.stats_last_second_frames = 0
+            self.stats_last_second_bytes = 0
+            self.stats_last_time = current_time
 
+    def _draw_stats_overlay(self, pixmap: QPixmap) -> QPixmap:
+        """Draw statistics overlay on pixmap."""
+        # Create a copy to draw on
+        pm_with_overlay = QPixmap(pixmap)
+        painter = QPainter(pm_with_overlay)
+        
+        # Calculate cumulative averages
+        cumulative_elapsed = time.time() - self.stats_cumulative_start_time
+        avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
+        avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
+        
+        # Set text color based on connection status
+        text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
+        
+        # Set font
+        font = QFont("Monospace", 5, QFont.Bold)
+        painter.setFont(font)
+        painter.setPen(text_color)
+        
+        # Draw statistics text
+        x, y = 5, 10
+        line_height = 12
+        
+        painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
+        painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
+        painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
+        painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
+        
+        painter.end()
+        return pm_with_overlay
+    
     def _display_jpeg_frame(self, jpeg_bytes: bytes) -> None:
         """Display JPEG frame directly from bytes."""
         try:
             # Load JPEG directly from bytes into QPixmap
             pm = QPixmap()
             if pm.loadFromData(jpeg_bytes, "JPG"):
-                self.video_label.setPixmap(pm)
+                # Draw overlay
+                pm_with_overlay = self._draw_stats_overlay(pm)
+                self.video_label.setPixmap(pm_with_overlay)
                 self._log(f"[JPEG] Displayed {len(jpeg_bytes)} bytes ({pm.width()}x{pm.height()})")
             else:
                 self._log(f"[JPEG][ERR] Failed to load JPEG from {len(jpeg_bytes)} bytes")
@@ -474,10 +587,46 @@ class WifiCamHostGUI(QMainWindow):
             # Convert to QPixmap and display
             pm = QPixmap.fromImage(qimage)
             if not pm.isNull():
-                self.video_label.setPixmap(pm)
+                # Draw overlay
+                pm_with_overlay = self._draw_stats_overlay(pm)
+                self.video_label.setPixmap(pm_with_overlay)
                 self._log(f"[RGB565] Displayed {len(rgb565_bytes)} bytes ({width}x{height})")
             else:
                 self._log(f"[RGB565][ERR] Failed to create QPixmap from QImage")
+                
+        except Exception as e:
+            self._log(f"[RGB565][ERR] {e}")
+
+    def _display_yuv422_frame(self, yuv422_bytes: bytes) -> None:
+        """Display YUV422 (YUYV) frame by converting to RGB888."""
+        try:
+            # Validate YUV422 data size
+            yuv_width, yuv_height = self.image_config.yuv422_dimensions
+            if not ImageProcessor.is_valid_yuv422_size(yuv422_bytes, yuv_width, yuv_height):
+                self._log(f"[YUV422][ERR] Invalid YUV422 size: {len(yuv422_bytes)} bytes "
+                         f"(expected {yuv_width}x{yuv_height} = {yuv_width * yuv_height * 2} bytes)")
+                return
+
+            # Convert YUV422 to RGB888
+            rgb888_array = ImageProcessor.yuv422_to_rgb888(yuv422_bytes, yuv_width, yuv_height)
+
+            # Create QImage from numpy array
+            height, width, channel = rgb888_array.shape
+            bytes_per_line = 3 * width
+            qimage = QImage(rgb888_array.data, width, height, bytes_per_line, QImage.Format_RGB888)
+
+            # Convert to QPixmap and display
+            pm = QPixmap.fromImage(qimage)
+            if not pm.isNull():
+                # Draw overlay
+                pm_with_overlay = self._draw_stats_overlay(pm)
+                self.video_label.setPixmap(pm_with_overlay)
+                self._log(f"[YUV422] Displayed {len(yuv422_bytes)} bytes ({yuv_width}x{yuv_height})")
+            else:
+                self._log(f"[YUV422][ERR] Failed to create QPixmap from YUV422 QImage")
+                
+        except Exception as e:
+            self._log(f"[YUV422][ERR] {e}")
 
         except Exception as e:
             self._log(f"[RGB565][ERR] {e}")
@@ -500,8 +649,11 @@ class WifiCamHostGUI(QMainWindow):
 
     # --- WiFi methods ---
     def _on_wifi_connect_clicked(self) -> None:
-        """Handle WiFi connect button click."""
-        ip, port = self.target_server
+        """Handle WiFi connect button click - Start server and wait for nRF to connect."""
+        # Get selected listen address from dropdown
+        self.listen_address = self.combo_network_interface.currentData()
+        if not self.listen_address:
+            self.listen_address = '0.0.0.0'
         
         try:
             if self.client is not None:
@@ -514,16 +666,19 @@ class WifiCamHostGUI(QMainWindow):
 
         self.socket_thread = QThread()
         
-        # Create appropriate client based on configured protocol
+        # Create appropriate server based on configured protocol
+        # Note: Both TCP and UDP now act as servers (bind and listen/receive)
+        # Use port from config
+        
         if self.wifi_protocol == 'TCP':
-            self.client = TcpClient(ip, port, local_port=60000)
-            protocol_msg = "TCP"
-            # Connect error signal for TCP client
+            self.client = TcpServer(self.listen_address, self.server_port, local_port=self.server_port)
+            protocol_msg = "TCP Server"
+            # Connect error signal for TCP server
             if hasattr(self.client, 'connection_error'):
                 self.client.connection_error.connect(self._on_tcp_connection_error)
         else:
-            self.client = UdpClient(ip, port, local_port=60000)
-            protocol_msg = "UDP"
+            self.client = UdpServer(self.listen_address, self.server_port, local_port=self.server_port)
+            protocol_msg = "UDP Server"
         
         self.client.moveToThread(self.socket_thread)
         
@@ -532,10 +687,16 @@ class WifiCamHostGUI(QMainWindow):
         
         self.socket_thread.start()
         
+        # Mark socket as connected and reset cumulative stats
+        self.stats_socket_connected = True
+        self.stats_cumulative_frames = 0
+        self.stats_cumulative_bytes = 0
+        self.stats_cumulative_start_time = time.time()
+        
         if self.wifi_protocol == 'TCP':
-            self._log(f"[Wi-Fi] Connecting TCP to {ip}:{port}")
+            self._log(f"[Wi-Fi][TCP Server] Listening on {self.listen_address}:{self.server_port}, waiting for nRF...")
         else:
-            self._log(f"[Wi-Fi] Listening UDP at 0.0.0.0:60000; target={ip}:{port}")
+            self._log(f"[Wi-Fi][UDP Server] Listening on {self.listen_address}:{self.server_port}, ready to receive from nRF")
         
         try:
             self.client.send_command("55 0F AA")
@@ -566,16 +727,8 @@ class WifiCamHostGUI(QMainWindow):
             
         self.client = None
         self.socket_thread = None
+        self.stats_socket_connected = False
         self._log("[Wi-Fi] Disconnected.")
-
-    def _update_target_server(self, text: str) -> None:
-        """Update target server from UI input."""
-        if ':' in text:
-            ip, port = text.split(':', 1)
-            try:
-                self.target_server = (ip.strip(), int(port.strip()))
-            except Exception:
-                pass
 
     # ========== Video Display Methods ==========
     def set_video_aspect_ratio(self, ratio: float) -> None:

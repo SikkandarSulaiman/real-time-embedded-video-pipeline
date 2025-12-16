@@ -9,10 +9,40 @@ from typing import Tuple
 # ====== Strict Mode Configuration ======
 STRICT_MODE = False
 
-# ====== RGB565 Image Configuration ======
-RGB565_WIDTH = 320   # Default RGB565 image width
-RGB565_HEIGHT = 240  # Default RGB565 image height
-IMAGE_FORMAT = "RGB565"  # Default image format: "RGB565" or "JPEG"
+# ====== Image Configuration ======
+# Default values - can be overridden by config.ini
+IMAGE_WIDTH = 320    # Default image width
+IMAGE_HEIGHT = 240   # Default image height
+IMAGE_FORMAT = "RGB565"  # Default image format: "RGB565", "YUV422", or "JPEG"
+
+def load_config_from_file():
+    """Load configuration from config.ini file and update global constants."""
+    import configparser
+    import os
+    
+    config = configparser.ConfigParser()
+    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'config.ini')
+    
+    if os.path.exists(config_path):
+        config.read(config_path)
+        
+        global IMAGE_WIDTH, IMAGE_HEIGHT, RGB565_WIDTH, RGB565_HEIGHT
+        global YUV422_WIDTH, YUV422_HEIGHT, IMAGE_FORMAT
+        
+        # Load image dimensions
+        IMAGE_WIDTH = config.getint('DEFAULT', 'ImageWidth', fallback=320)
+        IMAGE_HEIGHT = config.getint('DEFAULT', 'ImageHeight', fallback=240)
+        
+        # Update deprecated variables for backward compatibility
+        RGB565_WIDTH = IMAGE_WIDTH
+        RGB565_HEIGHT = IMAGE_HEIGHT
+        YUV422_WIDTH = IMAGE_WIDTH
+        YUV422_HEIGHT = IMAGE_HEIGHT
+        
+        IMAGE_FORMAT = config.get('DEFAULT', 'ImageFormat', fallback='RGB565').upper()
+        
+        return True
+    return False
 
 
 # ====== BLE Constants ======
@@ -54,9 +84,15 @@ DEBUG_FRAME_FILENAME = "debug_frame_rgb565.bin"
 class ImageConfig:
     """Manages image configuration settings."""
     
-    def __init__(self, width: int = RGB565_WIDTH, height: int = RGB565_HEIGHT):
-        self._width = width
-        self._height = height
+    def __init__(self):
+        # Load from config file first
+        load_config_from_file()
+        
+        # Use unified dimensions
+        self._width = IMAGE_WIDTH
+        self._height = IMAGE_HEIGHT
+        self._yuv422_width = IMAGE_WIDTH
+        self._yuv422_height = IMAGE_HEIGHT
     
     @property
     def width(self) -> int:
@@ -76,28 +112,52 @@ class ImageConfig:
         """Calculate expected RGB565 data size (2 bytes per pixel)."""
         return self._width * self._height * 2
     
+    @property
+    def expected_yuv422_size(self) -> int:
+        """Calculate expected YUV422 data size (2 bytes per pixel: YUYV format)."""
+        return self._yuv422_width * self._yuv422_height * 2
+    
+    @property
+    def yuv422_dimensions(self) -> Tuple[int, int]:
+        """Get YUV422 dimensions as tuple (width, height)."""
+        return (self._yuv422_width, self._yuv422_height)
+    
     def set_dimensions(self, width: int, height: int) -> None:
-        """Set RGB565 image dimensions."""
+        """Set image dimensions (applies to all formats)."""
         if width <= 0 or height <= 0:
             raise ValueError("Width and height must be positive")
         
         self._width = width
         self._height = height
-        print(f"RGB565 dimensions set to: {width}x{height}")
+        self._yuv422_width = width
+        self._yuv422_height = height
+        print(f"Image dimensions set to: {width}x{height}")
     
     def validate_rgb565_size(self, data_size: int) -> bool:
         """Check if data size matches RGB565 format."""
         return data_size == self.expected_rgb565_size
+    
+    def set_yuv422_dimensions(self, width: int, height: int) -> None:
+        """Set YUV422 image dimensions (deprecated - use set_dimensions instead)."""
+        self.set_dimensions(width, height)
+    
+    def validate_yuv422_size(self, data_size: int) -> bool:
+        """Check if data size matches YUV422 format."""
+        return data_size == self.expected_yuv422_size
 
 
 # Global image configuration instance
 image_config = ImageConfig()
 
 def set_rgb565_dimensions(width: int, height: int) -> None:
-    """Global function to set RGB565 image dimensions (for backward compatibility)."""
+    """Global function to set image dimensions (for backward compatibility)."""
     image_config.set_dimensions(width, height)
     
     # Update global constants for backward compatibility
     global RGB565_WIDTH, RGB565_HEIGHT
     RGB565_WIDTH = width
     RGB565_HEIGHT = height
+    RGB565_WIDTH = IMAGE_WIDTH
+    RGB565_HEIGHT = IMAGE_HEIGHT
+    YUV422_WIDTH = IMAGE_WIDTH
+    YUV422_HEIGHT = IMAGE_HEIGHT

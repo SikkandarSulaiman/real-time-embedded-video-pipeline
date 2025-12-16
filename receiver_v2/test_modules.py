@@ -26,8 +26,8 @@ def test_imports():
         print("✓ Core modules imported successfully")
         
         # Test communication modules
-        from modules.communication.udp_client import UdpClient
-        from modules.communication.tcp_client import TcpClient
+        from modules.communication.udp_server import UdpServer
+        from modules.communication.tcp_server import TcpServer
         from modules.communication.ble_client import BLEWorker, BLE_AVAILABLE
         from modules.communication.camera_protocol import CameraDataProcessor
         print("✓ Communication modules imported successfully")

@@ -1,8 +1,8 @@
 # Communication module package
 from .base_socket_client import BaseSocketClient
-from .tcp_client import TcpClient
-from .udp_client import UdpClient
+from .tcp_server import TcpServer
+from .udp_server import UdpServer
 from .ble_client import BLEWorker, BLE_AVAILABLE
 from .camera_protocol import CameraDataProcessor
 
-__all__ = ['BaseSocketClient', 'TcpClient', 'UdpClient', 'BLEWorker', 'BLE_AVAILABLE', 'CameraDataProcessor']
+__all__ = ['BaseSocketClient', 'TcpServer', 'UdpServer', 'BLEWorker', 'BLE_AVAILABLE', 'CameraDataProcessor']
