@@ -3,6 +3,7 @@
 build/
 ns/
 nRF_radio/build/
+nRF_radio/debug/
 nRF_radio/ns/
 nRF_radio/.west/
 nRF_radio/zephyr/

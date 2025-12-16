@@ -20,6 +20,7 @@ SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca3e"
 RX_CHAR_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca3e"   # Write characteristic
 TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca3e"   # Image fragment notification
 IMG_INFO_CHAR_UUID = "6e400004-b5a3-f393-e0a9-e50e24dcca3e"   # Frame length info (optional)
+RSSI_CHAR_UUID = "6e400005-b5a3-f393-e0a9-e50e24dcca3e"   # RSSI notification (optional)
 
 # ====== WiFi Communication Constants ======
 DEFAULT_CAM_ADDRESS = '192.168.1.1'

@@ -248,15 +248,32 @@ class BLEWorker(QObject):
 
     async def _start_notifications(self, client: BleakClient) -> None:
         """Start BLE characteristic notifications."""
+        async def _try_start(uuid, handler, label):
+            try:
+                await client.start_notify(uuid, handler)
+                return True
+            except Exception as e:
+                self.log.emit(f"[BLE] start_notify {label} failed: {e}")
+                # Retry once after a short delay in case the service isn't ready yet
+                try:
+                    await asyncio.sleep(0.3)
+                    await client.start_notify(uuid, handler)
+                    self.log.emit(f"[BLE] start_notify {label} retry OK")
+                    return True
+                except Exception as e2:
+                    self.log.emit(f"[BLE] start_notify {label} retry failed: {e2}")
+                    return False
+
+        await _try_start(IMG_INFO_CHAR_UUID, self._img_info_handler, "IMG_INFO")
+        await _try_start(TX_CHAR_UUID, self._tx_handler, "TX")
+
+        # Optional RSSI notifications if the peripheral provides a dedicated characteristic
         try:
-            await client.start_notify(IMG_INFO_CHAR_UUID, self._img_info_handler)
-        except Exception as e:
-            self.log.emit(f"[BLE] start_notify IMG_INFO failed: {e}")
-            
-        try:
-            await client.start_notify(TX_CHAR_UUID, self._tx_handler)
-        except Exception as e:
-            self.log.emit(f"[BLE] start_notify TX failed: {e}")
+            await client.start_notify(RSSI_CHAR_UUID, self._rssi_handler)
+            self.log.emit("[BLE] RSSI notify enabled")
+        except Exception:
+            # Older firmware might not expose the RSSI characteristic; fall back to get_rssi()
+            pass
 
     async def _communication_loop(self, client: BleakClient) -> None:
         """Main communication loop with statistics and control."""
@@ -482,3 +499,15 @@ class BLEWorker(QObject):
                     self._write_pos = 0
                     break
         # In strict mode: ignore data without IMG_INFO
+
+    def _rssi_handler(self, _sender, data: bytearray) -> None:
+        """Handle RSSI notifications from the device (signed dBm)."""
+        if not data:
+            return
+        try:
+            rssi = struct.unpack("<b", bytes(data[:1]))[0]
+            self._last_rssi = rssi
+            self.rssi.emit(rssi)
+            self.log.emit(f"[BLE][RSSI] {rssi} dBm (notify)")
+        except Exception as e:
+            self.log.emit(f"[BLE][RSSI][ERR] {e}")

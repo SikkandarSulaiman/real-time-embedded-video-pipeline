@@ -28,7 +28,7 @@
 
 LOG_MODULE_REGISTER(bt_its, LOG_LEVEL_INF);
 
-static bool                   notify_enabled[2];
+static bool                   notify_enabled[3];
 static struct bt_its_cb       its_cb;
 static struct its_rx_cb_evt_t cb_evt;
 static struct its_ble_params_info_t scheduled_params = {.con_interval = 0};
@@ -52,6 +52,13 @@ static void its_img_info_ccc_changed(const struct bt_gatt_attr *attr,
 	if (its_cb.ready_cb) {
 		its_cb.ready_cb();
 	}
+}
+
+static void its_rssi_ccc_changed(const struct bt_gatt_attr *attr,
+				  uint16_t value)
+{
+	LOG_DBG("Notify updated on RSSI char, handle %i, value %i", attr->handle, value);
+	notify_enabled[2] = (value == BT_GATT_CCC_NOTIFY);
 }
 
 static ssize_t its_rx_received(struct bt_conn *conn,
@@ -117,6 +124,11 @@ BT_GATT_PRIMARY_SERVICE(BT_UUID_ITS), 					    // Attr index: 0
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_READ, NULL, NULL, NULL),
 	BT_GATT_CCC(its_img_info_ccc_changed,				    // Attr index: 8
+		    BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CHARACTERISTIC(BT_UUID_ITS_RSSI,			// Attr index: 9,10
+			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
+			       BT_GATT_PERM_READ, NULL, NULL, NULL),
+	BT_GATT_CCC(its_rssi_ccc_changed,				    // Attr index: 11
 		    BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 );
 
@@ -211,3 +223,12 @@ int bt_its_send_ble_params_info(struct its_ble_params_info_t* ble_params_info)
 						  notify_buf, 1 + sizeof(struct its_ble_params_info_t));
 }
 
+int bt_its_send_rssi(int8_t rssi)
+{
+	if (!notify_enabled[2]) {
+		return -EACCES;
+	}
+
+	LOG_DBG("RSSI Notify TX %d dBm", rssi);
+	return bt_gatt_notify(NULL, &its_svc.attrs[10], &rssi, sizeof(rssi));
+}

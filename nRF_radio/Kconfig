@@ -98,4 +98,23 @@ config SAMPLE_SCOKET_TCP
 	default y
 	help
 	  Set socket for data transmission, y to TCP, n to UDP.
+
+config APP_TCP_SERVER_IP
+	string "TCP server IP address"
+	default "192.168.1.100"
+	help
+	  IP address of the PC/server the TCP client connects to.
+
+config APP_TCP_SERVER_PORT
+	int "TCP server port"
+	default 60010
+	help
+	  TCP server port on the PC.
+
+config APP_USE_STATIC_IMAGE
+	bool "Use built-in static image instead of SPI capture"
+	default n
+	help
+	  When enabled, the image flow coordinator will stream a fixed image
+	  compiled into the firmware (useful for bring-up when SPI wiring is not ready).
 endmenu

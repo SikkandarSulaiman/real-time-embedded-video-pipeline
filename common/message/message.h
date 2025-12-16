@@ -29,6 +29,7 @@ typedef enum {
     MSG_NOTIFY_DCMI_FRAME_READY,
     MSG_NOTIFY_FRAME_TX_CPLT,
     MSG_WAIT_FOR_TX_COMPLETE,
+    MSG_NOTIFY_RSSI,
     MSG_ID_MAX
 } MSG_ID_T;
 
@@ -78,11 +79,16 @@ struct  \
     uint8_t      _ARG2_;   \
 }_NAME_
 
-#pragma push
-#pragma pack(1)
-#pragma anon_unions
+#if defined(_MSC_VER)
+#pragma pack(push, 1)
+#define MSG_PACKED
+#elif defined(__GNUC__)
+#define MSG_PACKED __attribute__((packed))
+#else
+#define MSG_PACKED
+#endif
 
-typedef struct {
+typedef struct MSG_PACKED {
     uint8_t start_byte;
     uint8_t priority;
     union
@@ -115,6 +121,12 @@ typedef struct {
     uint8_t end_byte;
 } MSG_T, *MSG_PTR;
 
-#pragma pop
+#if defined(_MSC_VER)
+#pragma pack(pop)
+#endif
+
+#undef MSG_PACKED
+
+void msg_init(MSG_PTR msg);
 
 #endif // MESSAGE_H

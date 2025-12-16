@@ -25,10 +25,14 @@ extern "C" {
 #define BT_UUID_ITS_IMG_INFO_VAL \
 	BT_UUID_128_ENCODE(0x6E400004, 0xB5A3, 0xF393, 0xE0A9, 0xE50E24DCCA3E)
 
+#define BT_UUID_ITS_RSSI_VAL \
+	BT_UUID_128_ENCODE(0x6E400005, 0xB5A3, 0xF393, 0xE0A9, 0xE50E24DCCA3E)
+
 #define BT_UUID_ITS           BT_UUID_DECLARE_128(BT_UUID_ITS_VAL)
 #define BT_UUID_ITS_TX    	  BT_UUID_DECLARE_128(BT_UUID_ITS_TX_VAL)
 #define BT_UUID_ITS_RX        BT_UUID_DECLARE_128(BT_UUID_ITS_RX_VAL)
 #define BT_UUID_ITS_IMG_INFO  BT_UUID_DECLARE_128(BT_UUID_ITS_IMG_INFO_VAL)
+#define BT_UUID_ITS_RSSI      BT_UUID_DECLARE_128(BT_UUID_ITS_RSSI_VAL)
 
 enum its_rx_cmd_e {
 	ITS_RX_CMD_SINGLE_CAPTURE = 1,
@@ -94,6 +98,8 @@ int bt_its_send_img_info(struct its_img_info_t *img_info);
 int bt_its_send_ble_params_info(struct its_ble_params_info_t *ble_params_info);
 
 int bt_its_send_client_status(struct its_client_status_t *client_status);
+
+int bt_its_send_rssi(int8_t rssi);
 
 #ifdef __cplusplus
 }
