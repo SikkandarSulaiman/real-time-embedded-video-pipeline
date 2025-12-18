@@ -9,9 +9,11 @@
 
 #include "jpeg_encoder.h"
 #include "jpeg.h"
-#include "DARELAB_YUV422.h"
+#include "cmsis_os2.h"
 
 /* Private definitions */
+#define IMAGE_WIDTH             320U
+#define IMAGE_HEIGHT            240U
 #define JPEG_MCU_BYTES          256U
 #define JPEG_MCU_PER_ROW        (IMAGE_WIDTH / 16U)
 #define JPEG_MCU_ROWS           (IMAGE_HEIGHT / 8U)
@@ -20,13 +22,14 @@
 #define JPEG_MCU_CHUNK_SIZE     (JPEG_MCU_CHUNK_COUNT * JPEG_MCU_BYTES)
 #define JPEG_QUALITY            95U
 #define JPEG_ENCODE_TIMEOUT_MS  5000U
+#define JPEG_ENCODE_EVENT_FLAG  0x01U  /* Event flag for encoding completion */
 
 /* Private variables */
 static uint8_t *src_in_progress = NULL;
 static uint8_t g_ycbcrMcuBuffer[JPEG_MCU_CHUNK_SIZE];
 static uint32_t g_nextMcuIndex = 0;
 static uint32_t g_jpegEncodedSize = 0;
-static volatile uint32_t g_encoding_complete = 0;
+static osEventFlagsId_t g_jpeg_event_flags = NULL;
 
 /**
   * @brief  Fill MCU chunk with YUV422 data
@@ -95,7 +98,6 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
                                     uint32_t *encoded_jpeg_size)
 {
   HAL_StatusTypeDef status = HAL_OK;
-  uint32_t timeout = 0;
 
   JPEG_ConfTypeDef jpegConf = {
     .ColorSpace = JPEG_YCBCR_COLORSPACE,
@@ -110,12 +112,22 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
     return HAL_ERROR;
   }
 
+  /* Create event flags if not already created */
+  if (g_jpeg_event_flags == NULL)
+  {
+    g_jpeg_event_flags = osEventFlagsNew(NULL);
+    if (g_jpeg_event_flags == NULL)
+    {
+      return HAL_ERROR;
+    }
+  }
+
   src_in_progress = yuv422_buffer;
 
   /* Reset MCU index and encoded size counter */
   g_nextMcuIndex = 0;
   g_jpegEncodedSize = 0;
-  g_encoding_complete = 0;
+  osEventFlagsClear(g_jpeg_event_flags, JPEG_ENCODE_EVENT_FLAG);
 
   /* Prepare first MCU chunk */
   uint32_t initialBytes = FillMcuChunk(src_in_progress, g_ycbcrMcuBuffer, JPEG_MCU_CHUNK_COUNT);
@@ -144,44 +156,15 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
     return status;
   }
 
-  /* Wait for encoding to complete and all data transferred */
-  timeout = 0;
-  uint32_t last_size = 0;
-  uint32_t stable_count = 0;
-  
-  while (timeout < JPEG_ENCODE_TIMEOUT_MS)
-  {
-    if (g_jpegEncodedSize == last_size)
-    {
-      stable_count++;
-      /* If size hasn't changed for 100ms, all data has been transferred */
-      /* Increased from 50ms to 100ms for safety with DMA mode */
-      if (stable_count >= 100)
-      {
-        break;
-      }
-    }
-    else
-    {
-      last_size = g_jpegEncodedSize;
-      stable_count = 0;
-    }
-    
-    osDelay(1);
-    timeout++;
-  }
+  /* Wait for encoding complete event (no polling, purely event-driven) */
+  uint32_t flags = osEventFlagsWait(g_jpeg_event_flags, JPEG_ENCODE_EVENT_FLAG,
+                                     osFlagsWaitAny, JPEG_ENCODE_TIMEOUT_MS);
 
-  if (timeout >= JPEG_ENCODE_TIMEOUT_MS)
+  if ((flags & osFlagsError) || !(flags & JPEG_ENCODE_EVENT_FLAG))
   {
+    /* Timeout or error occurred */
+    src_in_progress = NULL;
     return HAL_TIMEOUT;
-  }
-
-  /* Additional safety: wait for JPEG encoding to be truly idle */
-  /* This ensures MDMA output transfers are fully complete */
-  while ((hjpeg->State != HAL_JPEG_STATE_READY) && (timeout < JPEG_ENCODE_TIMEOUT_MS + 100U))
-  {
-    osDelay(1);
-    timeout++;
   }
 
   /* Encoding completed successfully */
@@ -203,8 +186,11 @@ void HAL_JPEG_EncodeCpltCallback(JPEG_HandleTypeDef *hjpeg)
 {
   (void)hjpeg;
   
-  /* Signal that encoding is complete */
-  g_encoding_complete = 1;
+  /* Signal encoding complete via event flag (wakes waiting thread immediately) */
+  if (g_jpeg_event_flags != NULL)
+  {
+    osEventFlagsSet(g_jpeg_event_flags, JPEG_ENCODE_EVENT_FLAG);
+  }
 }
 
 /**

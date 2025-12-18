@@ -91,12 +91,17 @@ static capture_state_t capture_state = {
     .tx_channel_active = 0,
     .frame_count = 0
 };
+static uint32_t last_frame_cap_time_ms = 0;
 
 void notify_frame_rx(uint32_t frame_size)
 {
     MSG_T put_msg;
     osStatus_t os_status;
 
+    /* Mark end of DCMI capture (this is called from the DCMI/DMA interrupt) */
+    timestamp_mark(TSLOT_DCMI_CAPTURE_END);
+    last_frame_cap_time_ms = timestamp_get_elapsed(TSLOT_DCMI_CAPTURE_START);
+    
     msg_init(&put_msg);
     put_msg.msg_id = MSG_NOTIFY_DCMI_FRAME_READY;
     put_msg.val_u32 = frame_size;
@@ -254,9 +259,12 @@ void capture_thread_entry(void* argument)
                     if (rx_msg.buf_index.available) *((uint32_t *)0x40020034) = (uint32_t)framebuffer[rx_msg.buf_index.val];
                     capture_state.rx_channel_active = 1;
                     HAL_GPIO_WritePin(GPIOD, rx_msg.buf_index.val ? GPIO_PIN_12 : GPIO_PIN_13, GPIO_PIN_SET);
-                    dcmi_start();
                     if (!capture_state.is_cmos_on) turn_on_cmos(); /* make sure cmos is on, useful in periodic capture */
                     capture_state.last_cap_start_tick = ticks;
+                    
+                    /* Mark START of DCMI capture phase RIGHT BEFORE dcmi_start() for accurate timing */
+                    timestamp_mark(TSLOT_DCMI_CAPTURE_START);
+                    dcmi_start();
                     break;
 
                 case MSG_PERIODIC_CAPTURE_ON:
@@ -284,8 +292,11 @@ void capture_thread_entry(void* argument)
                 case MSG_NOTIFY_DCMI_FRAME_READY:
                     uint32_t frame_size = rx_msg.val_u32;
                     dcmi_stop();
-                    volatile uint32_t dcmi_start_stop_tick = HAL_GetTick() - capture_state.last_cap_start_tick;
-                    // uprintf("Captured frame size: %lu bytes in %d ms\r\n", frame_size, HAL_GetTick() - capture_state.last_cap_start_tick);
+                    
+#if TIMING_DEBUG_VERBOSE
+                    uprintf("DCMI capture completed in %u ms\r\n", last_frame_cap_time_ms);
+#endif
+                    
                     capture_state.rx_channel_active = 0;
                     uint8_t recvd_buf_index = 0;
                     if (capture_state.is_stream_on) {
@@ -297,9 +308,21 @@ void capture_thread_entry(void* argument)
                     }
                     ++capture_state.frame_count;
 #if ACTIVE_CAPTURE_FORMAT == 2 && HW_JPEG_ENCODE == 1
+                    /* Mark start of JPEG encoding phase */
+                    timestamp_mark(TSLOT_HW_JPEG_ENC_START);
+                    
                     hal_status = JPEG_EncodeImage(&hjpeg, (uint8_t *)framebuffer[recvd_buf_index], jpeg_output_buffer[recvd_buf_index], JPEG_OUTPUT_SIZE, &frame_size);
+                    
+                    /* Mark end of JPEG encoding phase */
+                    timestamp_mark(TSLOT_HW_JPEG_ENC_END);
+                    
                     if (hal_status != HAL_OK) break;
                     SCB_CleanDCache_by_Addr((uint32_t*)jpeg_output_buffer[recvd_buf_index], frame_size);
+                    
+#if TIMING_DEBUG_VERBOSE
+                    uint32_t jpeg_time_ms = timestamp_get_elapsed(TSLOT_HW_JPEG_ENC_START);
+                    uprintf("JPEG compression: %u ms (size=%u bytes)\r\n", jpeg_time_ms, frame_size);
+#endif
                     request_frame_tx(jpeg_output_buffer[recvd_buf_index], frame_size);
 #else
                     request_frame_tx((uint8_t *)framebuffer[recvd_buf_index], frame_size);

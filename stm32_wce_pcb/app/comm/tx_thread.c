@@ -3,6 +3,7 @@
 #include "cmsis_os2.h"
 #include "stm32h743xx.h"
 #include "cam_hal.h"
+#include "utils.h"
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE 1
@@ -121,7 +122,9 @@ void tx_thread_entry(void* argument)
 
     while (1) {
         if (osMessageQueueGet(tx_msgq, &msg, NULL, osWaitForever) == osOK) {
+            uint32_t start_ms = HAL_GetTick();
             tx_spi_wrapper(&hspi2, msg.addr, msg.size);
+            uprintf("SPI TX completed in %u ms (Frame size: %u bytes)\r\n", HAL_GetTick() - start_ms, msg.size);            
             tx_on_flag = 0;
         }
     }
