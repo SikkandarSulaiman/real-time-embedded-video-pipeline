@@ -16,7 +16,7 @@ void comm_rx_thread_entry(void* argument)
 
     comm_rx_queue = osMessageQueueNew(4, sizeof(MSG_T), NULL);
     if (comm_rx_queue == NULL) {
-        uprintf("%s:%d, Failed to create comm rx queue\r\n", __func__, __LINE__);
+        uprintf("%s:%d, Failed to create comm rx queue\r\n", __FILE__, __LINE__);
         return;
     }
 
@@ -29,11 +29,11 @@ void comm_rx_thread_entry(void* argument)
                     break;
 
                 default:
-                    uprintf("%s:%d, Unknown message ID: %d\r\n", __func__, __LINE__, rx_msg.msg_id);
+                    uprintf("%s:%d, Unknown message ID: %d\r\n", __FILE__, __LINE__, rx_msg.msg_id);
                     break;
             }
         } else if (os_status != osErrorTimeout) {
-            uprintf("%s:%d, Failed to get message from comm rx queue\r\n", __func__, __LINE__);
+            uprintf("%s:%d, Failed to get message from comm rx queue\r\n", __FILE__, __LINE__);
         }
     }
 }

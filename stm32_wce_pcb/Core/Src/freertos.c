@@ -25,7 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "master_thread.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,27 +46,31 @@ typedef StaticTask_t osStaticThreadDef_t;
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+osThreadId_t masterThreadHandle;
+const osThreadAttr_t masterThread_attributes = {
+  .name = "masterThread",
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityHigh,
+};
+
 osThreadId_t captureThreadHandle;
-uint32_t captureThreadBuffer[ 512 ];
-osStaticThreadDef_t captureThreadControlBlock;
 const osThreadAttr_t captureThread_attributes = {
   .name = "captureThread",
-  .cb_mem = &captureThreadControlBlock,
-  .cb_size = sizeof(captureThreadControlBlock),
-  .stack_mem = &captureThreadBuffer[0],
-  .stack_size = 512 * 4,
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+
+osThreadId_t jpegThreadHandle;
+const osThreadAttr_t jpegThread_attributes = {
+  .name = "jpegThread",
+  .stack_size = 2048 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 
 osThreadId_t frameTxThreadHandle;
-uint32_t frameTxThreadBuffer[ 128 ];
-osStaticThreadDef_t frameTxThreadControlBlock;
 const osThreadAttr_t frameTxThread_attributes = {
   .name = "frameTxThread",
-  .cb_mem = &frameTxThreadControlBlock,
-  .cb_size = sizeof(frameTxThreadControlBlock),
-  .stack_mem = &frameTxThreadBuffer[0],
-  .stack_size = 128 * 4,
+  .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* USER CODE END Variables */
@@ -85,8 +89,7 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-extern void capture_thread_entry(void *argument);
-extern void tx_thread_entry(void *argument);
+
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -101,7 +104,7 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+  master_event_flags = osEventFlagsNew(NULL);
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -125,8 +128,25 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  captureThreadHandle = osThreadNew(capture_thread_entry, NULL, &captureThread_attributes);
-  frameTxThreadHandle = osThreadNew(tx_thread_entry, NULL, &frameTxThread_attributes);
+  masterThreadHandle = osThreadNew(MasterThread, NULL, &masterThread_attributes);
+  if (masterThreadHandle == NULL) {
+      // uprintf("Failed to create MasterThread\r\n");
+  }
+
+  captureThreadHandle = osThreadNew(CaptureThread, NULL, &captureThread_attributes);
+  if (captureThreadHandle == NULL) {
+      // uprintf("Failed to create CaptureThread\r\n");
+  }
+
+  jpegThreadHandle = osThreadNew(JpegThread, NULL, &jpegThread_attributes);
+  if (jpegThreadHandle == NULL) {
+      // uprintf("Failed to create JpegThread\r\n");
+  }
+
+  frameTxThreadHandle = osThreadNew(TxThread, NULL, &frameTxThread_attributes);
+  if (frameTxThreadHandle == NULL) {
+      // uprintf("Failed to create TxThread\r\n");
+  }
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */

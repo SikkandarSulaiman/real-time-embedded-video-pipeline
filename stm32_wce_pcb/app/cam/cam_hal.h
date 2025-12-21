@@ -36,5 +36,7 @@ void dcmi_init(void);
 void dcmi_stop(void);
 void dcmi_start(void);
 void dcmi_dma_init(uint32_t mem0addr, uint32_t mem1addr, uint32_t memsize, uint32_t memblen, uint32_t meminc);
+HAL_StatusTypeDef cam_capture_init(uint8_t *buf, uint32_t size);
+HAL_StatusTypeDef cam_capture_yuv422_blocking(uint8_t *buf);
 
 #endif // __CAM_HAL_H__

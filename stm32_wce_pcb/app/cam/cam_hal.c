@@ -1,6 +1,6 @@
 #include "main.h"
 #include "cam_hal.h"
-#include "capture_thread.h"
+#include "cmsis_os2.h"
 
 #define SNAPSHOT_MODE
 
@@ -8,12 +8,21 @@ extern DCMI_HandleTypeDef hdcmi;
 extern DMA_HandleTypeDef hdma_dcmi;
 extern SPI_HandleTypeDef hspi2;
 
+static uint8_t *last_captured_buffer = NULL;
+static uint32_t capturing_size = 0U;
+static osEventFlagsId_t dcmi_event_flags = NULL;
+#define DCMI_FRAME_COMPLETE_FLAG 0x01
+
 uint8_t g_frame_captured = 0;
 volatile uint32_t dma_requested_words = 0U;
 volatile uint32_t dma_bytes_copied = 0U;
 
 void dcmi_init(void)
 {
+    if (dcmi_event_flags == NULL) {
+        dcmi_event_flags = osEventFlagsNew(NULL);
+    }
+    
     hdcmi.Instance = DCMI;
     hdcmi.Init.SynchroMode = DCMI_SYNCHRO_HARDWARE;
     hdcmi.Init.PCKPolarity = DCMI_PCKPOLARITY_RISING;
@@ -96,5 +105,43 @@ void HAL_DCMI_FrameEventCallback(DCMI_HandleTypeDef *hdcmi)
     __HAL_DCMI_ENABLE_IT(hdcmi, DCMI_IT_FRAME);
 
     g_frame_captured = 1;
-    notify_frame_rx(dma_bytes_copied);
+    if (dcmi_event_flags != NULL) {
+        osEventFlagsSet(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG);
+    }
+}
+
+HAL_StatusTypeDef cam_capture_init(uint8_t *buf, uint32_t size)
+{
+    dcmi_dma_init((uint32_t)buf, 0, size / 4, DMA_MDATAALIGN_WORD, DMA_MINC_ENABLE);
+    last_captured_buffer = buf;
+    capturing_size = size;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef cam_capture_yuv422_blocking(uint8_t *buf)
+{
+    HAL_StatusTypeDef status = HAL_OK;
+    
+    /* Stop any ongoing capture */
+    dcmi_stop();
+
+    if (buf != last_captured_buffer) {
+        *((uint32_t *)0x40020034) = (uint32_t)buf;  /* Update DCMI DMA address register directly */
+        last_captured_buffer = buf;
+    }
+    
+    /* Clear flag */
+    osEventFlagsClear(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG);
+    
+    /* Start capture */
+    dcmi_start();
+    
+    /* Wait for frame complete */
+    uint32_t flags = osEventFlagsWait(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG, osFlagsWaitAny, 1000);
+    if (!(flags & DCMI_FRAME_COMPLETE_FLAG)) {
+        status = HAL_TIMEOUT;
+    }
+    
+    dcmi_stop();
+    return status;
 }

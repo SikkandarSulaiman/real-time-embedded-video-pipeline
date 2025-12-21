@@ -196,13 +196,13 @@ SECTIONS
     . = ALIGN(8);
   } >DTCMRAM
 
-  .framebuffer (NOLOAD) :
-  {
-    . = ALIGN(4);
-    *(.framebuffer)
-    *(.jpeg_output)
-    . = ALIGN(4);
+  .rawbuffer (NOLOAD) : {
+    *(.raw_buffers)
   } >RAM
+
+  .jpegbuffer (NOLOAD) : {
+    *(.jpeg_buffers)
+  } >RAM_D2
 
   /* Remove information from the standard libraries */
   /DISCARD/ :

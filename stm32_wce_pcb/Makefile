@@ -90,7 +90,9 @@ app/utils/utils.c \
 app/utils/serial_log.c \
 app/cam/cam_hal.c \
 app/cam/capture_thread.c \
+app/cam/jpeg_thread.c \
 app/comm/tx_thread.c \
+app/master_thread.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
 Core/Src/gpio.c \
@@ -180,9 +182,10 @@ C_INCLUDES =  \
 -IMiddlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc \
 -IDrivers/CMSIS/Device/ST/STM32H7xx/Include \
 -IDrivers/CMSIS/Include \
--Iapp/utils \
+-Iapp \
 -Iapp/cam \
 -Iapp/comm \
+-Iapp/utils \
 -I../common/message \
 -IUtilities/JPEG
 

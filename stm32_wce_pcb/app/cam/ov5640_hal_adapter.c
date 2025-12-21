@@ -28,11 +28,11 @@ int32_t ov5640_write_i2c(uint16_t devaddr, uint16_t regaddr, uint8_t *data, uint
 
   if (HAL_OK != HAL_I2C_Mem_Write(&hi2c1, devaddr, regaddr, 2U, data, len, 5))
   {
-	  uprintf("0x%04X: 0x%02X - I2C write failed.\r\n", regaddr, *data);
+	  uprintf("%s:%d, 0x%04X: 0x%02X - I2C write failed.\r\n", __FILE__, __LINE__, regaddr, *data);
   }
   else
   {
-	  // uprintf("0x%04X: 0x%02X - I2C write successful.\r\n", regaddr, *data);
+	  // uprintf("%s:%d, 0x%04X: 0x%02X - I2C write successful.\r\n", __FILE__, __LINE__, regaddr, *data);
 	  ret = 0;
   }
 
@@ -45,11 +45,11 @@ int32_t ov5640_read_i2c(uint16_t devaddr, uint16_t regaddr, uint8_t *data, uint1
 
   if (HAL_OK != HAL_I2C_Mem_Read(&hi2c1, devaddr, regaddr, 2U, data, len, 5))
   {
-	  uprintf("0x%04X: 0x%02X - I2C read failed.\r\n", regaddr, *data);
+	  uprintf("%s:%d, 0x%04X: 0x%02X - I2C read failed.\r\n", __FILE__, __LINE__, regaddr, *data);
   }
   else
   {
-	  // uprintf("0x%04X: 0x%02X - I2C read successful.\r\n", regaddr, *data);
+	  // uprintf("%s:%d, 0x%04X: 0x%02X - I2C read successful.\r\n", __FILE__, __LINE__, regaddr, *data);
 	  ret = 0;
   }
 
@@ -70,7 +70,7 @@ uint8_t ov5640_write_reg(uint16_t reg, uint8_t data)
     ret = ov5640_write_i2c(0x78, reg, &data, 1);
     if (ret != 0)
     {
-        uprintf("I2C write failed. %04X: 0x%02X\r\n", reg, data);
+        uprintf("%s:%d, I2C write failed. %04X: 0x%02X\r\n", __FILE__, __LINE__, reg, data);
     }
     return ret;
 }
@@ -83,7 +83,7 @@ uint8_t ov5640_read_reg(uint16_t reg)
     ret = ov5640_read_i2c(0x78, reg, &data, 1);
     if (ret != 0)
     {
-        uprintf("I2C read failed. %04X: 0x%02X\r\n", reg, data);
+        uprintf("%s:%d, I2C read failed. %04X: 0x%02X\r\n", __FILE__, __LINE__, reg, data);
     }
     return data;
 }

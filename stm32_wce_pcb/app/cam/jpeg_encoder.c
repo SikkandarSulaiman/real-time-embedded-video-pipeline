@@ -10,6 +10,7 @@
 #include "jpeg_encoder.h"
 #include "jpeg.h"
 #include "DARELAB_YUV422.h"
+#include "serial_log.h"
 
 /* Private definitions */
 #define JPEG_MCU_BYTES          256U
@@ -156,7 +157,7 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
       stable_count++;
       /* If size hasn't changed for 100ms, all data has been transferred */
       /* Increased from 50ms to 100ms for safety with DMA mode */
-      if (stable_count >= 100)
+      if (stable_count >= 1)
       {
         break;
       }
