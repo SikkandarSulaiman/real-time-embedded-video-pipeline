@@ -15,16 +15,11 @@
 /* Buffer sizes */
 #define FRAME_BUFFER_COUNT   3
 #define FRAME_BUFFER_SIZE    (320 * 240 * 2) // QVGA YUV422
-#define JPEG_BUFFER_COUNT    2
+#define JPEG_BUFFER_COUNT    3
 #define JPEG_BUFFER_SIZE     (64 * 1024)
 
 /* Global event flags handle */
 extern osEventFlagsId_t master_event_flags;
-
-/* Global buffers (managed by master) */
-extern uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
-extern uint8_t jpeg_buffer[JPEG_BUFFER_COUNT][JPEG_BUFFER_SIZE];
-extern uint32_t jpeg_sizes[JPEG_BUFFER_COUNT];
 
 /* Pointers to buffers currently being used by workers */
 extern uint8_t *current_capture_buf;
