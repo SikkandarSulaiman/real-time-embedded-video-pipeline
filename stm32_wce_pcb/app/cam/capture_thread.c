@@ -25,6 +25,8 @@ void CaptureThread(void *argument)
 
         /* Perform capture into current_capture_buf */
         if (cam_capture_yuv422_blocking(current_capture_buf) == HAL_OK) {
+            /* Invalidate D-Cache so CPU/JPEG MDMA see fresh data from DCMI DMA */
+            SCB_InvalidateDCache_by_Addr((uint32_t*)current_capture_buf, FRAME_BUFFER_SIZE);
             // uprintf("%s:%d, Capture: Success\r\n", __FILE__, __LINE__);
         } else {
             uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);

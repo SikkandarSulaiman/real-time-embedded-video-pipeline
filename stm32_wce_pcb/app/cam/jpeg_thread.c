@@ -19,6 +19,10 @@ void JpegThread(void *argument)
 
         /* Perform JPEG compression */
         if (current_jpeg_src_buf != NULL && current_jpeg_dst_buf != NULL) {
+            
+            /* Invalidate source buffer cache to ensure MDMA reads fresh data */
+            SCB_InvalidateDCache_by_Addr((uint32_t*)current_jpeg_src_buf, FRAME_BUFFER_SIZE);
+            
             if (JPEG_EncodeImage(&hjpeg, current_jpeg_src_buf, current_jpeg_dst_buf, JPEG_BUFFER_SIZE, &current_jpeg_size) == HAL_OK) {
                 /* Clean D-Cache to ensure DMA sees the compressed data */
                 SCB_CleanDCache_by_Addr((uint32_t*)current_jpeg_dst_buf, current_jpeg_size);
