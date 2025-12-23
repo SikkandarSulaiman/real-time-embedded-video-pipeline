@@ -92,15 +92,15 @@ void TxThread(void *argument)
         osEventFlagsWait(master_event_flags, EVT_TX_START, osFlagsWaitAny, osWaitForever);
         start_time = HAL_GetTick();
 
-        /* Snapshot volatile variables to local copies for entire transmission */
-        volatile uint8_t *tx_buf_local = (uint8_t *)current_tx_buf;
-        volatile uint32_t tx_size_local = current_tx_size;
+        /* Snapshot volatile variables to local NON-volatile copies */
+        uint8_t *tx_buf_local = (uint8_t *)current_tx_buf;
+        uint32_t tx_size_local = current_tx_size;
 
         if (tx_buf_local != NULL && tx_size_local > 0) {
-            /* Invalidate cache to ensure we read fresh JPEG data written by MDMA */
-            SCB_InvalidateDCache_by_Addr((uint32_t*)tx_buf_local, tx_size_local);
+            /* Caches DISABLED - use memory barriers to ensure MDMA writes visible to DMA */
+            __DSB();  // Ensure all previous memory writes complete
+            __DMB();  // Ensure memory access ordering
             
-            uint32_t tx_start = HAL_GetTick();
 #if 1
             if (tx_spi_wrapper(&hspi2, tx_buf_local, tx_size_local) == HAL_OK) {
                 // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, tx_size_local);
@@ -108,9 +108,8 @@ void TxThread(void *argument)
                 uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
             }
 #else
-            osDelay(18);  // Simulate SPI transmission delay for testing
+            osDelay(17);  // Simulate SPI transmission delay for testing
 #endif
-            // uprintf("   [TX] %lums\r\n", HAL_GetTick() - tx_start);
         }
 
         uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);

@@ -200,9 +200,17 @@ SECTIONS
     *(.raw_buffers)
   } >RAM
 
-  .jpegbuffer (NOLOAD) : {
-    *(.jpeg_buffers)
+  .jpegbuffer0 (NOLOAD) : {
+    *(.jpeg_buffer_0)
   } >RAM_D2
+
+  .jpegbuffer1 (NOLOAD) : {
+    *(.jpeg_buffer_1)
+  } >RAM_D3
+
+  .jpegbuffer2 (NOLOAD) : {
+    *(.jpeg_buffer_2)
+  } >RAM
 
   /* Remove information from the standard libraries */
   /DISCARD/ :

@@ -20,12 +20,15 @@ void JpegThread(void *argument)
 
         /* Perform JPEG compression */
         if (current_jpeg_src_buf != NULL && current_jpeg_dst_buf != NULL) {
+            /* Snapshot volatile pointers to local variables */
+            uint8_t *src_buf = (uint8_t *)current_jpeg_src_buf;
+            uint8_t *dst_buf = (uint8_t *)current_jpeg_dst_buf;
             
-            /* Invalidate source buffer cache to ensure MDMA reads fresh data */
-            SCB_InvalidateDCache_by_Addr((uint32_t*)current_jpeg_src_buf, FRAME_BUFFER_SIZE);
-            
-            if (JPEG_EncodeImage(&hjpeg, current_jpeg_src_buf, current_jpeg_dst_buf, JPEG_BUFFER_SIZE, &current_jpeg_size) == HAL_OK) {
-                /* No cache operation - MDMA writes directly to memory, bypassing cache */
+            if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &current_jpeg_size) == HAL_OK) {
+                /* STRONG barriers: Ensure MDMA writes flushed from write buffers and visible across bus matrix */
+                __DSB();  // Data Synchronization Barrier - flush write buffers
+                __DMB();  // Data Memory Barrier - ensure memory transactions ordered
+                __ISB();  // Instruction Synchronization Barrier - flush pipeline
                 // uprintf("%s:%d, JPEG: Success, size: %lu\r\n", __FILE__, __LINE__, current_jpeg_size);
             } else {
                 uprintf("%s:%d, JPEG: Failed\r\n", __FILE__, __LINE__);

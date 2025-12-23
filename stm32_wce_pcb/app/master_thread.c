@@ -11,8 +11,14 @@ extern TIM_HandleTypeDef htim2;
 osEventFlagsId_t master_event_flags = NULL;
 
 __attribute__((section(".raw_buffers"))) uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
-__attribute__((section(".jpeg_buffers"))) uint8_t jpeg_buffer[JPEG_BUFFER_COUNT][JPEG_BUFFER_SIZE];
+
+/* 2 JPEG buffers in different memory domains */
+__attribute__((section(".jpeg_buffer_0"))) uint8_t jpeg_buffer_mem0[JPEG_BUFFER_SIZE];  /* RAM_D2 - SRAM1/2/3 */
+__attribute__((section(".jpeg_buffer_1"))) uint8_t jpeg_buffer_mem1[JPEG_BUFFER_SIZE];  /* RAM_D3 - SRAM4 */
+
 uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
+uint8_t *jpeg_buffer[JPEG_BUFFER_COUNT] = {jpeg_buffer_mem0, jpeg_buffer_mem1};
+
 
 /* Pointers to buffers currently being used by workers */
 volatile uint8_t *current_capture_buf = NULL;
@@ -73,11 +79,11 @@ void MasterThread(void *argument)
         cycle_start = HAL_GetTick();
         osEventFlagsClear(master_event_flags, EVT_CAPTURE_DONE | EVT_JPEG_DONE | EVT_TX_DONE);
         
-        /* Calculate buffer indices for this cycle */
+        /* Calculate buffer indices for this cycle - 2 JPEG buffers with 1-cycle TX lag */
         uint8_t cap_buf = cycle_num % FRAME_BUFFER_COUNT;
         uint8_t jpeg_in = (cycle_num + FRAME_BUFFER_COUNT - 1) % FRAME_BUFFER_COUNT;
-        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1 → buf 0 */
-        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2 → buf 0 */
+        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1→buf0, 2→buf1, 3→buf0 */
+        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2→buf0, 3→buf1 */
         
         /* Start workers */
         set_flags = EVT_CAPTURE_START;
@@ -86,7 +92,7 @@ void MasterThread(void *argument)
         
         /* JPEG compression pipeline */
         if (cycle_num > 0) {
-#if 0
+#if 1
             set_flags |= EVT_JPEG_START;
             expected_flags |= EVT_JPEG_DONE;
 #endif
@@ -94,9 +100,9 @@ void MasterThread(void *argument)
             current_jpeg_dst_buf = jpeg_buffer[jpeg_out];
         }
         
-        /* TX compressed JPEG data */
+        /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */
         if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
-#if 0
+#if 1
             set_flags |= EVT_TX_START;
             expected_flags |= EVT_TX_DONE;
 #endif
