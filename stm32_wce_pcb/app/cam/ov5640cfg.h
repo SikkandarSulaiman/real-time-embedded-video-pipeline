@@ -140,6 +140,10 @@ const uint16_t ov5640_rgb565_reg_tbl[][2] =
 /* YUV422 register table for OV5640 - QVGA 320x240 at 15fps */
 const uint16_t ov5640_yuv422_reg_tbl[][2] =
 {
+    {0x4709, 0x04}, /* DVP VSYNC WIDTH 0 - Multiplier */
+    {0x470A, 0x00}, /* DVP VSYNC WIDTH 1 - [15:8] */
+    {0x470B, 0x28}, /* DVP VSYNC WIDTH 2 - [7:0] */
+
     {0x4300, 0x30}, /* YUV 422, YUYV */
     {0x501f, 0x00}, /* YUV 422 */
     /* Input clock = 24Mhz */

@@ -83,6 +83,7 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 
 void TxThread(void *argument)
 {
+    uint32_t start_time = 0;
     uprintf("%s:%d, TX Thread Started\r\n", __FILE__, __LINE__);
 
     g_spi_tx_event_flags = osEventFlagsNew(NULL);
@@ -90,19 +91,24 @@ void TxThread(void *argument)
     while (1) {
         osEventFlagsWait(master_event_flags, EVT_TX_START, osFlagsWaitAny, osWaitForever);
         // uprintf("%s:%d, TX: Received Start Signal\r\n", __FILE__, __LINE__);
+        start_time = HAL_GetTick();
 
         if (current_tx_buf != NULL && current_tx_size > 0) {
             /* Clean D-Cache to ensure SPI DMA reads latest data from memory */
             SCB_CleanDCache_by_Addr((uint32_t*)current_tx_buf, current_tx_size);
 
+#if 0
             if (tx_spi_wrapper(&hspi2, current_tx_buf, current_tx_size) == HAL_OK) {
                 // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, current_tx_size);
             } else {
                 uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
             }
-            // osDelay(18);  // Simulate SPI transmission delay for testing
+#else
+            osDelay(18);  // Simulate SPI transmission delay for testing
+#endif
         }
 
+        uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
         osEventFlagsSet(master_event_flags, EVT_TX_DONE);
     }
 }

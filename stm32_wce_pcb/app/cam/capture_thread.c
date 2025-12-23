@@ -7,12 +7,14 @@ static uint8_t init_done = 0;
 
 void CaptureThread(void *argument)
 {
+    uint32_t start_time = HAL_GetTick();
     uprintf("%s:%d, Capture Thread Started\r\n", __FILE__, __LINE__);
     
     while (1) {
 
         /* Wait for start signal from master */
         osEventFlagsWait(master_event_flags, EVT_CAPTURE_START, osFlagsWaitAny, osWaitForever);
+        start_time = HAL_GetTick();
 
         if (init_done == 0 && current_capture_buf != NULL) {
             if (HAL_OK != cam_capture_init(current_capture_buf, FRAME_BUFFER_SIZE)) {
@@ -32,6 +34,7 @@ void CaptureThread(void *argument)
             uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);
         }
 
+        uprintf("   [CAP] %lums\r\n", HAL_GetTick() - start_time);
         /* Signal completion to master */
         osEventFlagsSet(master_event_flags, EVT_CAPTURE_DONE);
     }
