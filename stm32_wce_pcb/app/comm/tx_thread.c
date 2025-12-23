@@ -7,8 +7,8 @@
 #define SPI_TX_MODE 1
 #define SPI_TX_COMPLETE_FLAG  0x01U
 
-extern uint8_t *current_tx_buf;
-extern uint32_t current_tx_size;
+extern volatile uint8_t *current_tx_buf;
+extern volatile uint32_t current_tx_size;
 extern SPI_HandleTypeDef hspi2;
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
@@ -83,26 +83,37 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 
 void TxThread(void *argument)
 {
+    uint32_t start_time = 0;
     uprintf("%s:%d, TX Thread Started\r\n", __FILE__, __LINE__);
 
     g_spi_tx_event_flags = osEventFlagsNew(NULL);
 
     while (1) {
         osEventFlagsWait(master_event_flags, EVT_TX_START, osFlagsWaitAny, osWaitForever);
-        // uprintf("%s:%d, TX: Received Start Signal\r\n", __FILE__, __LINE__);
+        start_time = HAL_GetTick();
 
-        if (current_tx_buf != NULL && current_tx_size > 0) {
-            /* Clean D-Cache to ensure SPI DMA reads latest data from memory */
-            SCB_CleanDCache_by_Addr((uint32_t*)current_tx_buf, current_tx_size);
+        /* Snapshot volatile variables to local copies for entire transmission */
+        volatile uint8_t *tx_buf_local = (uint8_t *)current_tx_buf;
+        volatile uint32_t tx_size_local = current_tx_size;
 
-            if (tx_spi_wrapper(&hspi2, current_tx_buf, current_tx_size) == HAL_OK) {
-                // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, current_tx_size);
+        if (tx_buf_local != NULL && tx_size_local > 0) {
+            /* Invalidate cache to ensure we read fresh JPEG data written by MDMA */
+            SCB_InvalidateDCache_by_Addr((uint32_t*)tx_buf_local, tx_size_local);
+            
+            uint32_t tx_start = HAL_GetTick();
+#if 1
+            if (tx_spi_wrapper(&hspi2, tx_buf_local, tx_size_local) == HAL_OK) {
+                // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, tx_size_local);
             } else {
                 uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
             }
-            // osDelay(18);  // Simulate SPI transmission delay for testing
+#else
+            osDelay(18);  // Simulate SPI transmission delay for testing
+#endif
+            // uprintf("   [TX] %lums\r\n", HAL_GetTick() - tx_start);
         }
 
+        uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
         osEventFlagsSet(master_event_flags, EVT_TX_DONE);
     }
 }

@@ -22,12 +22,12 @@
 extern osEventFlagsId_t master_event_flags;
 
 /* Pointers to buffers currently being used by workers */
-extern uint8_t *current_capture_buf;
-extern uint8_t *current_jpeg_src_buf;
-extern uint8_t *current_jpeg_dst_buf;
-extern uint8_t *current_tx_buf;
-extern uint32_t current_jpeg_size;
-extern uint32_t current_tx_size;
+extern volatile uint8_t *current_capture_buf;
+extern volatile uint8_t *current_jpeg_src_buf;
+extern volatile uint8_t *current_jpeg_dst_buf;
+extern volatile uint8_t *current_tx_buf;
+extern volatile uint32_t current_jpeg_size;
+extern volatile uint32_t current_tx_size;
 
 /* Thread entry points */
 void MasterThread(void *argument);

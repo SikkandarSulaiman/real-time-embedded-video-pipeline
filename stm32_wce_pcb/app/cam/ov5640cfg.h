@@ -140,12 +140,16 @@ const uint16_t ov5640_rgb565_reg_tbl[][2] =
 /* YUV422 register table for OV5640 - QVGA 320x240 at 15fps */
 const uint16_t ov5640_yuv422_reg_tbl[][2] =
 {
+    {0x4709, 0x04},
+    {0x470A, 0x00},
+    {0x470B, 0x01},
+
     {0x4300, 0x30}, /* YUV 422, YUYV */
     {0x501f, 0x00}, /* YUV 422 */
     /* Input clock = 24Mhz */
 
     {0x3035, 0x41}, /* PLL */   
-    {0x3036, 0xD2}, /* PLL */  
+    {0x3036, 0x95}, /* PLL */  
     {0x3c07, 0x07}, /* lightmeter 1 threshold[7:0] */   
     {0x3820, 0x46}, /* flip */   
     {0x3821, 0x00}, /* mirror */   
@@ -164,9 +168,9 @@ const uint16_t ov5640_yuv422_reg_tbl[][2] =
     {0x380a, 0x00}, /* DVPVO */                           
     {0x380b, 0xf0}, /* DVPVO */
     {0x380c, 0x05}, /* HTS */                         
-    {0x380d, 0x8f}, /* HTS */
-    {0x380e, 0x01}, /* VTS */                       
-    {0x380f, 0xa2}, /* VTS */
+    {0x380d, 0x8F}, /* HTS */ // 5F8 = 1528
+    {0x380e, 0x01}, /* VTS */                        
+    {0x380f, 0xa2}, /* VTS */ // 0x1A2 = 418
     {0x3813, 0x00}, /* timing V offset */
     {0x3618, 0x00},
     {0x3612, 0x29},
@@ -184,7 +188,7 @@ const uint16_t ov5640_yuv422_reg_tbl[][2] =
     {0x460b, 0x37},
     {0x460c, 0x20},
     {0x4837, 0x16}, /* MIPI global timing */
-    {0x3824, 0x02}, /* PCLK manual divider */
+    {0x3824, 0x01}, /* PCLK manual divider */
     {0x5001, 0xA3}, /* SDE on, scale on, UV average off, color matrix on, AWB on */
     {0x3503, 0x00}, /* AEC/AGC on */
 };

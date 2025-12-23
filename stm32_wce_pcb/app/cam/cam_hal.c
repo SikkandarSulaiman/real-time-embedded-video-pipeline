@@ -34,10 +34,10 @@ void dcmi_init(void)
     HAL_DCMI_DeInit(&hdcmi);
     HAL_DCMI_Init(&hdcmi);
     
-    __HAL_DCMI_ENABLE_IT(&hdcmi, DCMI_IT_LINE | DCMI_IT_FRAME);
+    __HAL_DCMI_ENABLE_IT(&hdcmi, DCMI_IT_VSYNC | DCMI_IT_FRAME);
     __HAL_DCMI_ENABLE(&hdcmi);
     
-    __HAL_DCMI_DISABLE_IT(&hdcmi, DCMI_IT_VSYNC | DCMI_IT_ERR | DCMI_IT_OVR);
+    __HAL_DCMI_DISABLE_IT(&hdcmi, DCMI_IT_LINE | DCMI_IT_ERR | DCMI_IT_OVR);
     HAL_NVIC_SetPriority(DCMI_IRQn, 5, 0);  /* Priority 5 or higher to allow FreeRTOS API calls */
     HAL_NVIC_EnableIRQ(DCMI_IRQn);
 }
@@ -98,6 +98,12 @@ void dcmi_stop(void)
     __HAL_DMA_DISABLE(&hdma_dcmi);
 }
 
+void HAL_DCMI_VsyncEventCallback(DCMI_HandleTypeDef *hdcmi)
+{
+    __HAL_DCMI_CLEAR_FLAG(hdcmi, DCMI_FLAG_VSYNCRI);
+    __HAL_DCMI_ENABLE_IT(hdcmi, DCMI_IT_VSYNC);
+}
+
 void HAL_DCMI_FrameEventCallback(DCMI_HandleTypeDef *hdcmi)
 {
     __HAL_DCMI_CLEAR_FLAG(hdcmi, DCMI_FLAG_FRAMERI);
@@ -121,9 +127,7 @@ HAL_StatusTypeDef cam_capture_init(uint8_t *buf, uint32_t size)
 HAL_StatusTypeDef cam_capture_yuv422_blocking(uint8_t *buf)
 {
     HAL_StatusTypeDef status = HAL_OK;
-    
-    /* Stop any ongoing capture */
-    dcmi_stop();
+
 
     if (buf != last_captured_buffer) {
         *((uint32_t *)0x40020034) = (uint32_t)buf;  /* Update DCMI DMA address register directly */
@@ -137,7 +141,7 @@ HAL_StatusTypeDef cam_capture_yuv422_blocking(uint8_t *buf)
     dcmi_start();
     
     /* Wait for frame complete */
-    uint32_t flags = osEventFlagsWait(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG, osFlagsWaitAny, 1000);
+    uint32_t flags = osEventFlagsWait(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG, osFlagsWaitAny, 5000);
     if (!(flags & DCMI_FRAME_COMPLETE_FLAG)) {
         status = HAL_TIMEOUT;
     }

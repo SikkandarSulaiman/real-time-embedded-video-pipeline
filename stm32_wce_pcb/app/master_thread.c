@@ -15,27 +15,18 @@ __attribute__((section(".jpeg_buffers"))) uint8_t jpeg_buffer[JPEG_BUFFER_COUNT]
 uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
 
 /* Pointers to buffers currently being used by workers */
-uint8_t *current_capture_buf = NULL;
-uint8_t *current_jpeg_src_buf = NULL;
-uint8_t *current_jpeg_dst_buf = NULL;
-uint8_t *current_tx_buf = NULL;
-uint32_t current_jpeg_size = 0;
-uint32_t current_tx_size = 0;
+volatile uint8_t *current_capture_buf = NULL;
+volatile uint8_t *current_jpeg_src_buf = NULL;
+volatile uint8_t *current_jpeg_dst_buf = NULL;
+volatile uint8_t *current_tx_buf = NULL;
+volatile uint32_t current_jpeg_size = 0;
+volatile uint32_t current_tx_size = 0;
 
 /* Thread State Machine */
-#define STATE_READY   0
-#define STATE_RUNNING 1
+#define PIPELINE_CYCLE_MS  osWaitForever
 
-typedef struct {
-    uint8_t state;           /* READY or RUNNING */
-    uint8_t con_buf;         /* Consumer buffer index (0 or 1, 0xFF = none) */
-    uint8_t pro_buf;         /* Producer buffer index (0 or 1, 0xFF = none) */
-    uint32_t count;          /* Number of completed frames */
-} thread_sm_t;
-
-static thread_sm_t capture_sm = {STATE_READY, 0xFF, 0, 0};  /* Produces framebuffer */
-static thread_sm_t jpeg_sm = {STATE_READY, 0, 0, 0};        /* Consumes framebuffer, produces jpeg_buffer */
-static thread_sm_t tx_sm = {STATE_READY, 0xFF, 0xFF, 0};    /* Consumes jpeg_buffer - starts uninitialized */
+/* Pipeline buffer assignments - rotated each cycle */
+static uint32_t cycle_num = 0;
 
 static void Camera_Init_Sequence(void)
 {
@@ -66,8 +57,8 @@ static void Camera_Init_Sequence(void)
 
 void MasterThread(void *argument)
 {
-    uint32_t flags;
-    uint32_t cycle_start = 0U;
+    uint32_t flags, set_flags, expected_flags = 0;
+    uint32_t cycle_start, cycle_time = 0;
 
     if (master_event_flags == NULL) {
         uprintf("%s:%d, Master event flags not initialized!\r\n", __FILE__, __LINE__);
@@ -75,107 +66,67 @@ void MasterThread(void *argument)
     }
 
     Camera_Init_Sequence();
-    uprintf("%s:%d, Master Thread Started (State Machine Mode)\r\n", __FILE__, __LINE__);
+    uprintf("%s:%d, Pipeline started: 3 buffers, %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
     osEventFlagsClear(master_event_flags, 0xFFFFFFFF);
-    cycle_start = HAL_GetTick();
-
-    capture_sm.state = STATE_RUNNING;
-    osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
     
     while (1) {
-        /* Non-blocking check for DONE flags with small timeout for responsiveness */
-        flags = osEventFlagsWait(master_event_flags, EVT_CAPTURE_DONE | EVT_JPEG_DONE | EVT_TX_DONE, osFlagsWaitAny, 1);
-
-        /* Check if flags are valid (not an error code) */
-        if (!(flags & 0x80000000)) {
-
-            if (flags & EVT_CAPTURE_DONE) {
-                capture_sm.count++;
-                capture_sm.state = STATE_READY;
-                osEventFlagsClear(master_event_flags, EVT_CAPTURE_DONE);
-                uprintf("%s:%d, Capture DONE: ProBuf %u, Count=%lu\r\n", __FILE__, __LINE__, capture_sm.pro_buf, capture_sm.count);
-            }
-
-            if (flags & EVT_JPEG_DONE) {
-                /* Copy JPEG size to per-buffer array */
-                jpeg_sizes[jpeg_sm.pro_buf] = current_jpeg_size;
-                jpeg_sm.count++;
-                jpeg_sm.state = STATE_READY;
-                osEventFlagsClear(master_event_flags, EVT_JPEG_DONE);
-                uprintf("%s:%d, JPEG Done: ConBuf %u, ProBuf %u, Count=%lu, size %lu\r\n", __FILE__, __LINE__, jpeg_sm.con_buf, jpeg_sm.pro_buf, jpeg_sm.count, jpeg_sizes[jpeg_sm.pro_buf]);
-            }
-
-            if (flags & EVT_TX_DONE) {
-                tx_sm.count++;
-                tx_sm.state = STATE_READY;
-                osEventFlagsClear(master_event_flags, EVT_TX_DONE);
-                uprintf("%s:%d, TX DONE: ConBuf %u, Count=%lu, Cycle=%lums\r\n", __FILE__, __LINE__, tx_sm.con_buf, tx_sm.count, HAL_GetTick() - cycle_start);
-                cycle_start = HAL_GetTick();
-            }
+        cycle_start = HAL_GetTick();
+        osEventFlagsClear(master_event_flags, EVT_CAPTURE_DONE | EVT_JPEG_DONE | EVT_TX_DONE);
+        
+        /* Calculate buffer indices for this cycle */
+        uint8_t cap_buf = cycle_num % FRAME_BUFFER_COUNT;
+        uint8_t jpeg_in = (cycle_num + FRAME_BUFFER_COUNT - 1) % FRAME_BUFFER_COUNT;
+        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1 → buf 0 */
+        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2 → buf 0 */
+        
+        /* Start workers */
+        set_flags = EVT_CAPTURE_START;
+        expected_flags = EVT_CAPTURE_DONE;
+        current_capture_buf = framebuffer[cap_buf];
+        
+        /* JPEG compression pipeline */
+        if (cycle_num > 0) {
+#if 0
+            set_flags |= EVT_JPEG_START;
+            expected_flags |= EVT_JPEG_DONE;
+#endif
+            current_jpeg_src_buf = framebuffer[jpeg_in];
+            current_jpeg_dst_buf = jpeg_buffer[jpeg_out];
+        }
+        
+        /* TX compressed JPEG data */
+        if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
+#if 0
+            set_flags |= EVT_TX_START;
+            expected_flags |= EVT_TX_DONE;
+#endif
+            current_tx_buf = jpeg_buffer[tx_buf];
+            current_tx_size = jpeg_sizes[tx_buf];
         }
 
-        /* Check if Capture thread is ready to run */
-        if (capture_sm.state == STATE_READY) {
-            /* Ensure Capture doesn't get too far ahead - can only be FRAME_BUFFER_COUNT frames ahead of JPEG */
-            if ((capture_sm.count - jpeg_sm.count) < FRAME_BUFFER_COUNT) {
-                uint8_t next_pro_buf = (capture_sm.pro_buf + 1) % FRAME_BUFFER_COUNT;
-                
-                /* Check if next producer buffer is not being consumed by JPEG */
-                if ((next_pro_buf != jpeg_sm.con_buf) || (jpeg_sm.state != STATE_RUNNING)) {
-                    capture_sm.pro_buf = next_pro_buf;
-                    capture_sm.state = STATE_RUNNING;
-                    current_capture_buf = framebuffer[capture_sm.pro_buf];
-                    osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
-                    uprintf("%s:%d, CAPTURE START: ProBuf %u, CapCnt=%lu, JpegCnt=%lu\r\n", __FILE__, __LINE__, capture_sm.pro_buf, capture_sm.count, jpeg_sm.count);
-                }
-            }
+        osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
+        if (set_flags & EVT_JPEG_START) {
+            osEventFlagsSet(master_event_flags, EVT_JPEG_START);
         }
-
-        /* Check if JPEG thread is ready to run */
-        if (jpeg_sm.state == STATE_READY) {
-            /* JPEG consumes what Capture just produced - check if Capture is ahead */
-            if (capture_sm.count > jpeg_sm.count) {
-                /* Ensure JPEG doesn't get too far ahead of TX */
-                if ((jpeg_sm.count - tx_sm.count) < JPEG_BUFFER_COUNT) {
-                    /* JPEG consumes the buffer Capture just produced */
-                    uint8_t next_con_buf = capture_sm.pro_buf;  /* Use what Capture just filled */
-                    uint8_t next_pro_buf = (jpeg_sm.pro_buf + 1) % JPEG_BUFFER_COUNT;
-
-                    /* Check consumer buffer not being actively written AND producer buffer not being read */
-                    if ((capture_sm.state != STATE_RUNNING || next_con_buf != capture_sm.pro_buf) && 
-                        ((next_pro_buf != tx_sm.con_buf) || (tx_sm.state != STATE_RUNNING))) {
-
-                        jpeg_sm.con_buf = next_con_buf;
-                        jpeg_sm.pro_buf = next_pro_buf;
-                        jpeg_sm.state = STATE_RUNNING;
-                        current_jpeg_src_buf = framebuffer[jpeg_sm.con_buf];
-                        current_jpeg_dst_buf = jpeg_buffer[jpeg_sm.pro_buf];
-                        osEventFlagsSet(master_event_flags, EVT_JPEG_START);
-                        uprintf("%s:%d, JPEG START: ConBuf %u, ProBuf %u, JpegCnt=%lu, TxCnt=%lu\r\n", __FILE__, __LINE__, jpeg_sm.con_buf, jpeg_sm.pro_buf, jpeg_sm.count, tx_sm.count);
-                    }
-                }
-            }
+        if (set_flags & EVT_TX_START) {
+            osDelay(5);
+            osEventFlagsSet(master_event_flags, EVT_TX_START);
         }
+        flags = osEventFlagsWait(master_event_flags, expected_flags, osFlagsWaitAll, PIPELINE_CYCLE_MS);
+        cycle_time = HAL_GetTick() - cycle_start;
 
-        /* Check if TX thread is ready to run */
-        if (tx_sm.state == STATE_READY) {
-            /* TX can start if JPEG has completed at least one frame ahead */
-            if (jpeg_sm.count > tx_sm.count) {
-                /* TX consumes the buffer JPEG just produced */
-                uint8_t next_con_buf = jpeg_sm.pro_buf;  /* Use what JPEG just filled */
-                
-                /* Check if buffer is not being actively written by JPEG and has valid size */
-                if ((jpeg_sm.state != STATE_RUNNING || next_con_buf != jpeg_sm.pro_buf) && 
-                    (jpeg_sizes[next_con_buf] != 0)) {
-                    tx_sm.con_buf = next_con_buf;
-                    tx_sm.state = STATE_RUNNING;
-                    current_tx_buf = jpeg_buffer[tx_sm.con_buf];
-                    current_tx_size = jpeg_sizes[tx_sm.con_buf];
-                    osEventFlagsSet(master_event_flags, EVT_TX_START);
-                    uprintf("%s:%d, TX START: ConBuf %u, Size %lu, JpegCnt=%lu, TxCnt=%lu\r\n", __FILE__, __LINE__, tx_sm.con_buf, current_tx_size, jpeg_sm.count, tx_sm.count);
-                }
-            }
+        /* Store JPEG size */
+        if (cycle_num > 0 && (flags & EVT_JPEG_DONE)) {
+            jpeg_sizes[jpeg_out] = current_jpeg_size;
         }
-
+        
+        /* Log cycle completion */
+        if (flags & osFlagsError) {
+            uprintf("!!! Frame %lu TIMEOUT: %lums !!!\r\n", cycle_num, cycle_time);
+        } else {
+            uprintf("+++ Frame %lu time: %lums !!!\r\n", cycle_num, cycle_time);
+        }
+        
+        cycle_num++;
     }
 }
