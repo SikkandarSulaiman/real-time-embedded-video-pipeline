@@ -50,11 +50,12 @@ int wifi_manager_request_up(void)
 	cnx_params.psk = CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD;
 	cnx_params.psk_length = strlen(CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD);
 	cnx_params.channel = WIFI_CHANNEL_ANY;
+	cnx_params.band = WIFI_FREQ_BAND_5_GHZ;  /* Request 5GHz band */
 	cnx_params.security = WIFI_SECURITY_TYPE_PSK;
 	cnx_params.mfp = WIFI_MFP_OPTIONAL;
 	cnx_params.timeout = SYS_FOREVER_MS;
 
-	LOG_INF("Connecting to WiFi: SSID=%s", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
+	LOG_INF("Connecting to WiFi: SSID=%s (5GHz band)", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
 
 	struct net_if *iface = net_if_get_first_wifi();
 	if (!iface) {
