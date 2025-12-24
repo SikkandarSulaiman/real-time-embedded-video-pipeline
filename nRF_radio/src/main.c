@@ -43,13 +43,8 @@ int main(void)
 	image_flow_coordinator.set_rx_channel(&spi_channel);
 
 	bool is_tcp_chan_set = false;
-	bool tcp_connect_started = false;
 	while (1) {
-		if (wifi_manager_is_up() && !tcp_connect_started) {
-			tcp_channel_connect();
-			tcp_connect_started = true;
-			LOG_INF("WiFi up, starting TCP connect to %s:%d", CONFIG_APP_TCP_SERVER_IP, CONFIG_APP_TCP_SERVER_PORT);
-		}
+
 		if (!is_tcp_chan_set && tcp_channel_is_connected()) {
 			image_flow_coordinator.set_tx_channel(&tcp_channel);
 			is_tcp_chan_set = true;

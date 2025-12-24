@@ -11,7 +11,7 @@
 
 LOG_MODULE_REGISTER(image_flow_coordinator, LOG_LEVEL_INF);
 
-#define BUF_CHUNK_SIZE (32 * 1024U)  /* 32KB chunks for throughput optimization */
+#define BUF_CHUNK_SIZE (6 * 1024U)  /* 6KB chunks = 3 chunks per 18KB image, optimal pipeline */
 
 static const struct channel *tx_channel;
 static const struct channel *rx_channel;
@@ -68,17 +68,17 @@ static bool tx_ready(void)
 
 static void capture_controller_thread(void *, void *, void *)
 {
-	/* Create semaphore for send acknowledgement */
-	struct k_sem send_ack_sem;
-	k_sem_init(&send_ack_sem, 0, 1);
+	/* Removed: No more per-message synchronous waits - using async pipelined sends */
 
 #if 1
 // #ifdef CONFIG_APP_USE_STATIC_IMAGE
 	for (;;) {
 		if (!tx_channel || !tx_ready()) {
-			k_sleep(K_MSEC(50));
+			LOG_DBG("[IMG_FLOW_COORD] TX channel not ready");
+			k_sleep(K_MSEC(1000));
 			continue;
 		}
+		LOG_DBG("[IMG_FLOW_COORD] Starting frame transmission (%d bytes)", static_img_size);
 
 		/* BLE: advertise size via IMG_INFO then raw bytes; TCP: 4-byte size prefix, then raw bytes */
 		if (tx_channel->kind == CH_BLE) {
@@ -87,80 +87,65 @@ static void capture_controller_thread(void *, void *, void *)
 				continue;
 			}
 		} else if ((tx_channel->kind == CH_TCP) || (tx_channel->kind == CH_UDP)) {
-			/* Send image size header with acknowledgement */
-			k_sem_reset(&send_ack_sem);
+			/* Send image size header - blocking until complete */
 			struct chan_msg size_msg = {
 				.buf = (const uint8_t *)&static_img_size,
 				.len = sizeof(static_img_size),
 				.payload_type = CH_PAYLOAD_IMG,
 				.priority = 0xFF,
-				.send_done = &send_ack_sem,
+				.send_done = NULL,
 				.send_cb = NULL,
 				.user_data = NULL,
 			};
 			atomic_set(&size_msg.status, CHAN_MSG_PENDING);
 			
 			int ret = tx_channel->ops->send(tx_channel->ctx, &size_msg);
-			if (ret < 0) {
-				LOG_WRN("Failed to queue size header");
+			if (ret <= 0) {
+				LOG_WRN("Failed to send size header: %d", ret);
 				k_sleep(K_MSEC(100));
-				continue;
-			}
-			/* Wait for size header to be sent (2 second timeout) */
-			if (k_sem_take(&send_ack_sem, K_SECONDS(2)) != 0) {
-			LOG_WRN("Size header send timeout, status=%ld", 
-				atomic_get(&size_msg.status));
 				continue;
 			}
 		}
 
-		/* Send image data chunks with acknowledgement */
+		/* Send image data chunks - pipeline mode (no blocking per chunk for TCP/UDP) */
 		const uint8_t *p = static_img;
 		uint32_t remaining = static_img_size;
+		int chunks_queued = 0;
+		
 		while (remaining > 0) {
 			uint16_t chunk = (remaining > BUF_CHUNK_SIZE) ? BUF_CHUNK_SIZE : remaining;
 			if (!tx_ready()) {
 				LOG_WRN("TX channel not ready during frame transmission");
 				break;
 			}
-			/* Sending chunk */
 			
-			/* Reset semaphore before sending */
-			k_sem_reset(&send_ack_sem);
-			
-			/* Queue chunk with acknowledgement semaphore for TCP/UDP */
+			/* Send chunk - blocks until complete */
 			struct chan_msg chunk_msg = {
 				.buf = p,
 				.len = chunk,
 				.payload_type = CH_PAYLOAD_IMG,
 				.priority = 0xFF,
-				.send_done = (tx_channel->kind == CH_TCP || tx_channel->kind == CH_UDP) ? &send_ack_sem : NULL,
+				.send_done = NULL,
 				.send_cb = NULL,
 				.user_data = NULL,
 			};
 			atomic_set(&chunk_msg.status, CHAN_MSG_PENDING);
 		
 			int ret = tx_channel->ops->send(tx_channel->ctx, &chunk_msg);
-			if (ret < 0) {
-				LOG_WRN("Failed to queue frame size");
-				k_sleep(K_MSEC(10));
-				continue;
+			if (ret <= 0) {
+				LOG_WRN("Failed to send chunk at offset %d", (int)(p - static_img));
+				break;
 			}
 			
-			/* Wait for chunk to be sent (5 second timeout per chunk) */
-			if (tx_channel->kind == CH_TCP || tx_channel->kind == CH_UDP) {
-				if (k_sem_take(&send_ack_sem, K_SECONDS(5)) != 0) {
-				LOG_ERR("Chunk send timeout at offset %d, size %d, status=%ld", 
-					(int)(p - static_img), chunk, atomic_get(&chunk_msg.status));
-					break;
-				}
-			}
-			
+			chunks_queued++;
 			p += chunk;
 			remaining -= chunk;
 		}
 
-		LOG_INF("Frame transmission complete (%d bytes total)", static_img_size);
+		LOG_DBG("Frame queued: %d chunks (%d bytes total)", chunks_queued, static_img_size);
+		
+		/* Inter-frame delay to let receiver process data */
+		k_sleep(K_USEC(100));
 	}
 #else
 	int ret;
