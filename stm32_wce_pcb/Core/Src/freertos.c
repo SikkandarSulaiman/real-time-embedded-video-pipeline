@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "master_thread.h"
+#include "message.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -50,6 +51,13 @@ osThreadId_t masterThreadHandle;
 const osThreadAttr_t masterThread_attributes = {
   .name = "masterThread",
   .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityHigh,
+};
+
+osThreadId_t masterMsgPumpHandle;
+const osThreadAttr_t masterMsgPump_attributes = {
+  .name = "masterMsgPump",
+  .stack_size = 1024 * 2,
   .priority = (osPriority_t) osPriorityHigh,
 };
 
@@ -105,6 +113,14 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
   master_event_flags = osEventFlagsNew(NULL);
+  osMessageQueueAttr_t msg_queue_attr = {.name = "master_msg_queue"};
+  master_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "capture_msg_queue";
+  capture_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "jpeg_msg_queue";
+  jpeg_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "tx_msg_queue";
+  tx_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -131,6 +147,10 @@ void MX_FREERTOS_Init(void) {
   masterThreadHandle = osThreadNew(MasterThread, NULL, &masterThread_attributes);
   if (masterThreadHandle == NULL) {
       // uprintf("Failed to create MasterThread\r\n");
+  }
+  masterMsgPumpHandle = osThreadNew(MasterMsgPumpThread, NULL, &masterMsgPump_attributes);
+  if (masterMsgPumpHandle == NULL) {
+      // uprintf("Failed to create MasterMsgPumpThread\r\n");
   }
 
   captureThreadHandle = osThreadNew(CaptureThread, NULL, &captureThread_attributes);

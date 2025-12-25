@@ -4,29 +4,24 @@
 #include "cam_hal.h"
 #include "ov5640_hal_adapter.h"
 #include "utils.h"
+#include "message.h"
 #include <string.h>
 
 extern TIM_HandleTypeDef htim2;
 
 osEventFlagsId_t master_event_flags = NULL;
+osMessageQueueId_t master_msg_queue = NULL;
+osMessageQueueId_t capture_msg_queue = NULL;
+osMessageQueueId_t jpeg_msg_queue = NULL;
+osMessageQueueId_t tx_msg_queue = NULL;
 
-__attribute__((section(".raw_buffers"))) uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
-
-/* 2 JPEG buffers in different memory domains */
-__attribute__((section(".jpeg_buffer_0"))) uint8_t jpeg_buffer_mem0[JPEG_BUFFER_SIZE];  /* RAM_D2 - SRAM1/2/3 */
-__attribute__((section(".jpeg_buffer_1"))) uint8_t jpeg_buffer_mem1[JPEG_BUFFER_SIZE];  /* RAM_D3 - SRAM4 */
-
+__attribute__((section(".raw_buffers"), aligned(32))) uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
+// __attribute__((section(".raw_buffers"), aligned(32))) uint8_t jpeg_buffer_mem0[JPEG_BUFFER_SIZE];
+// __attribute__((section(".raw_buffers"), aligned(32))) uint8_t jpeg_buffer_mem1[JPEG_BUFFER_SIZE];
+__attribute__((section(".raw_buffers"), aligned(32))) uint8_t jpeg_buffer[JPEG_BUFFER_COUNT][JPEG_BUFFER_SIZE];
+// uint8_t *jpeg_buffer[JPEG_BUFFER_COUNT] = {jpeg_buffer_mem0, jpeg_buffer_mem1};
 uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
-uint8_t *jpeg_buffer[JPEG_BUFFER_COUNT] = {jpeg_buffer_mem0, jpeg_buffer_mem1};
-
-
-/* Pointers to buffers currently being used by workers */
-volatile uint8_t *current_capture_buf = NULL;
-volatile uint8_t *current_jpeg_src_buf = NULL;
-volatile uint8_t *current_jpeg_dst_buf = NULL;
-volatile uint8_t *current_tx_buf = NULL;
-volatile uint32_t current_jpeg_size = 0;
-volatile uint32_t current_tx_size = 0;
+static volatile uint8_t current_cycle_tag = 0;
 
 /* Thread State Machine */
 #define PIPELINE_CYCLE_MS  osWaitForever
@@ -61,70 +56,130 @@ static void Camera_Init_Sequence(void)
     uprintf("%s:%d, Camera and DCMI initialized\r\n", __FILE__, __LINE__);
 }
 
+static void put_mq_retry(osMessageQueueId_t mq, MSG_T *msg)
+{
+    uint8_t retry_count = 8;
+
+    while (retry_count) {
+        if (osMessageQueuePut(mq, msg, 0, 0) != osOK) {
+            uprintf("%s:%d, %s full, retrying...\r\n", __FILE__, __LINE__, osMessageQueueGetName(mq));
+            osDelay(1);
+        }
+    }
+}
+
+static void send_capture_msg(uint8_t buf_index)
+{
+    MSG_T msg;
+    msg_init(&msg);
+    msg.msg_id = MSG_STM32_DCMI_CAPTURE;
+    msg.val_ptr = framebuffer[buf_index];
+    msg.aux_payload = FRAME_BUFFER_SIZE;
+    msg.ctx = current_cycle_tag; /* cycle tag */
+    osMessageQueuePut(capture_msg_queue, &msg, 0, osWaitForever);
+}
+
+static void send_jpeg_msg(uint8_t in_buf_index, uint8_t out_buf_index)
+{
+    MSG_T msg;
+    msg_init(&msg);
+    msg.msg_id = MSG_STM32_JPEG_COMPRESS;
+    msg.val_ptr = framebuffer[in_buf_index];
+    msg.aux_payload = (uint32_t)jpeg_buffer[out_buf_index];
+    msg.ack = (int8_t)out_buf_index; /* buffer index */
+    msg.ctx = current_cycle_tag;     /* cycle tag */
+    osMessageQueuePut(jpeg_msg_queue, &msg, 0, osWaitForever);
+}
+
+static void send_tx_msg(uint8_t buf_index)
+{
+    MSG_T msg;
+    msg_init(&msg);
+    msg.msg_id = MSG_STM32_FRAME_SPI_TX;
+    msg.val_ptr = jpeg_buffer[buf_index];
+    msg.aux_payload = JPEG_BUFFER_SIZE;
+    msg.ack = (int8_t)buf_index;
+    msg.ctx = current_cycle_tag;   /* cycle tag */
+    osMessageQueuePut(tx_msg_queue, &msg, 0, osWaitForever);
+}
+
+void MasterMsgPumpThread(void *argument)
+{
+    MSG_T msg;
+
+    for (;;) {
+        if (osMessageQueueGet(master_msg_queue, &msg, NULL, osWaitForever) == osOK) {
+            if (msg.ctx != current_cycle_tag) {
+                continue; /* stale completion */
+            }
+            switch (msg.msg_id) {
+            case MSG_STM32_DCMI_CAPTURE:
+                osEventFlagsSet(master_event_flags, EVT_CAPTURE_DONE);
+                break;
+            case MSG_STM32_JPEG_COMPRESS:
+                if ((uint8_t)msg.ack < JPEG_BUFFER_COUNT) {
+                    jpeg_sizes[(uint8_t)msg.ack] = msg.aux_payload;
+                }
+                osEventFlagsSet(master_event_flags, EVT_JPEG_DONE);
+                break;
+            case MSG_STM32_FRAME_SPI_TX:
+                osEventFlagsSet(master_event_flags, EVT_TX_DONE);
+                break;
+            default:
+                break;
+            }
+        }
+    }
+}
+
 void MasterThread(void *argument)
 {
-    uint32_t flags, set_flags, expected_flags = 0;
+    uint32_t flags, expected_flags = 0;
     uint32_t cycle_start, cycle_time = 0;
+    MSG_T msg;
 
-    if (master_event_flags == NULL) {
-        uprintf("%s:%d, Master event flags not initialized!\r\n", __FILE__, __LINE__);
+    if (master_event_flags == NULL || master_msg_queue == NULL ||
+        capture_msg_queue == NULL || jpeg_msg_queue == NULL || tx_msg_queue == NULL) {
+        uprintf("%s:%d, Master IPC objects not initialized!\r\n", __FILE__, __LINE__);
         return;
     }
 
     Camera_Init_Sequence();
+    memset(jpeg_buffer[0], 0, JPEG_BUFFER_SIZE);
+    memset(jpeg_buffer[1], 0, JPEG_BUFFER_SIZE);
     uprintf("%s:%d, Pipeline started: 3 buffers, %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
     osEventFlagsClear(master_event_flags, 0xFFFFFFFF);
     
     while (1) {
         cycle_start = HAL_GetTick();
+        current_cycle_tag = (uint8_t)(cycle_num & 0xFF);
         osEventFlagsClear(master_event_flags, EVT_CAPTURE_DONE | EVT_JPEG_DONE | EVT_TX_DONE);
         
         /* Calculate buffer indices for this cycle - 2 JPEG buffers with 1-cycle TX lag */
         uint8_t cap_buf = cycle_num % FRAME_BUFFER_COUNT;
         uint8_t jpeg_in = (cycle_num + FRAME_BUFFER_COUNT - 1) % FRAME_BUFFER_COUNT;
-        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1→buf0, 2→buf1, 3→buf0 */
-        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2→buf0, 3→buf1 */
+        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;
+        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;
         
-        /* Start workers */
-        set_flags = EVT_CAPTURE_START;
+        /* Start capture */
         expected_flags = EVT_CAPTURE_DONE;
-        current_capture_buf = framebuffer[cap_buf];
+        send_capture_msg(cap_buf);
         
         /* JPEG compression pipeline */
         if (cycle_num > 0) {
-#if 1
-            set_flags |= EVT_JPEG_START;
             expected_flags |= EVT_JPEG_DONE;
-#endif
-            current_jpeg_src_buf = framebuffer[jpeg_in];
-            current_jpeg_dst_buf = jpeg_buffer[jpeg_out];
+            send_jpeg_msg(jpeg_in, jpeg_out);
         }
         
         /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */
         if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
-#if 1
-            set_flags |= EVT_TX_START;
+            osDelay(3);
             expected_flags |= EVT_TX_DONE;
-#endif
-            current_tx_buf = jpeg_buffer[tx_buf];
-            current_tx_size = jpeg_sizes[tx_buf];
+            send_tx_msg(tx_buf);
         }
 
-        osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
-        if (set_flags & EVT_JPEG_START) {
-            osEventFlagsSet(master_event_flags, EVT_JPEG_START);
-        }
-        if (set_flags & EVT_TX_START) {
-            osDelay(5);
-            osEventFlagsSet(master_event_flags, EVT_TX_START);
-        }
         flags = osEventFlagsWait(master_event_flags, expected_flags, osFlagsWaitAll, PIPELINE_CYCLE_MS);
         cycle_time = HAL_GetTick() - cycle_start;
-
-        /* Store JPEG size */
-        if (cycle_num > 0 && (flags & EVT_JPEG_DONE)) {
-            jpeg_sizes[jpeg_out] = current_jpeg_size;
-        }
         
         /* Log cycle completion */
         if (flags & osFlagsError) {

@@ -206,7 +206,7 @@ SECTIONS
 
   .jpegbuffer1 (NOLOAD) : {
     *(.jpeg_buffer_1)
-  } >RAM_D3
+  } >RAM_D2
 
   .jpegbuffer2 (NOLOAD) : {
     *(.jpeg_buffer_2)

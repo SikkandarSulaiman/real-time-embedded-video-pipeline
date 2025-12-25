@@ -2,11 +2,20 @@
 #include "serial_log.h"
 #include "jpeg_encoder.h"
 #include "jpeg.h"
+#include "message.h"
 
-extern volatile uint8_t *current_jpeg_src_buf;
-extern volatile uint8_t *current_jpeg_dst_buf;
-extern volatile uint32_t current_jpeg_size;
 extern JPEG_HandleTypeDef hjpeg;
+
+static inline void dcache_clean_invalidate_range(const void *addr, uint32_t size)
+{
+    const uint32_t cache_line = 32U;
+    uint32_t start = ((uint32_t)addr) & ~(cache_line - 1U);
+    uint32_t end = ((uint32_t)addr + size + cache_line - 1U) & ~(cache_line - 1U);
+
+    if (size > 0U) {
+        SCB_CleanInvalidateDCache_by_Addr((uint32_t *)start, end - start);
+    }
+}
 
 void JpegThread(void *argument)
 {
@@ -14,30 +23,37 @@ void JpegThread(void *argument)
     uprintf("%s:%d, JPEG Thread Started\r\n", __FILE__, __LINE__);
 
     while (1) {
-        /* Wait for start signal from master */
-        osEventFlagsWait(master_event_flags, EVT_JPEG_START, osFlagsWaitAny, osWaitForever);
+        MSG_T msg;
+        uint32_t jpeg_size_local = 0;
+
+        /* Wait for command from master */
+        if (osMessageQueueGet(jpeg_msg_queue, &msg, NULL, osWaitForever) != osOK) {
+            continue;
+        }
         start_time = HAL_GetTick();
 
-        /* Perform JPEG compression */
-        if (current_jpeg_src_buf != NULL && current_jpeg_dst_buf != NULL) {
-            /* Snapshot volatile pointers to local variables */
-            uint8_t *src_buf = (uint8_t *)current_jpeg_src_buf;
-            uint8_t *dst_buf = (uint8_t *)current_jpeg_dst_buf;
-            
-            if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &current_jpeg_size) == HAL_OK) {
+        uint8_t *src_buf = (uint8_t *)msg.val_u32;
+        uint8_t *dst_buf = (uint8_t *)msg.aux_payload;
+
+        if (src_buf != NULL && dst_buf != NULL) {
+            if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &jpeg_size_local) == HAL_OK) {
+                /* Flush JPEG output to RAM for subsequent DMA reads */
+                dcache_clean_invalidate_range(dst_buf, jpeg_size_local);
                 /* STRONG barriers: Ensure MDMA writes flushed from write buffers and visible across bus matrix */
                 __DSB();  // Data Synchronization Barrier - flush write buffers
                 __DMB();  // Data Memory Barrier - ensure memory transactions ordered
                 __ISB();  // Instruction Synchronization Barrier - flush pipeline
-                // uprintf("%s:%d, JPEG: Success, size: %lu\r\n", __FILE__, __LINE__, current_jpeg_size);
+                msg.aux_payload = jpeg_size_local;
             } else {
                 uprintf("%s:%d, JPEG: Failed\r\n", __FILE__, __LINE__);
-                current_jpeg_size = 0;
+                msg.aux_payload = 0;
             }
+        } else {
+            msg.aux_payload = 0;
         }
 
         uprintf("   [JPEG] %lums\r\n", HAL_GetTick() - start_time);
         /* Signal completion to master */
-        osEventFlagsSet(master_event_flags, EVT_JPEG_DONE);
+        osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
     }
 }

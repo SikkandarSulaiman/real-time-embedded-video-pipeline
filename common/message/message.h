@@ -19,17 +19,9 @@ typedef enum MSG_PRIO {
 } MSG_PRIO_T;
 
 typedef enum {
-    MSG_CAPTURE_FRAME,
-    MSG_START_STREAM,
-    MSG_STOP_STREAM,
-    MSG_PERIODIC_CAPTURE_ON,
-    MSG_PERIODIC_CAPTURE_OFF,
-    MSG_SET_CAPTURE_INTERVAL,
-    MSG_GET_CAPTURE_INTERVAL,
-    MSG_NOTIFY_DCMI_FRAME_READY,
-    MSG_NOTIFY_FRAME_TX_CPLT,
-    MSG_WAIT_FOR_TX_COMPLETE,
-    MSG_NOTIFY_RSSI,
+    MSG_STM32_DCMI_CAPTURE,
+    MSG_STM32_JPEG_COMPRESS,
+    MSG_STM32_FRAME_SPI_TX,
     MSG_ID_MAX
 } MSG_ID_T;
 
@@ -93,15 +85,15 @@ typedef struct MSG_PACKED {
     uint8_t priority;
     union
     {
-        uint32_t msg_id;
+        uint16_t msg_id;
         struct {
-            uint8_t res1;
-            uint8_t res2;
-            uint8_t res3;
-            uint8_t res4;
+            uint8_t src_id : 3;
+            uint8_t dest_id : 3;
+            uint8_t reserved : 2;
+            uint8_t type: 4;
+            uint8_t action : 4;
         };
     };
-    uint16_t type;
     union
     {
         bool val_bool;
@@ -116,8 +108,10 @@ typedef struct MSG_PACKED {
         void* val_ptr;
         DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(buf_index, _unused0_, _unused1_, available, val);
     };
-    uint16_t reserved;
-    uint8_t crc;
+    uint32_t aux_payload;
+    int8_t ack;
+    uint8_t ctx;
+    uint8_t crc; /* reserved: for future use */
     uint8_t end_byte;
 } MSG_T, *MSG_PTR;
 

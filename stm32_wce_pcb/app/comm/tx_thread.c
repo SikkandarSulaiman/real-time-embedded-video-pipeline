@@ -2,16 +2,25 @@
 #include "serial_log.h"
 #include "cam_hal.h"
 #include "utils.h"
+#include "message.h"
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE 1
 #define SPI_TX_COMPLETE_FLAG  0x01U
 
-extern volatile uint8_t *current_tx_buf;
-extern volatile uint32_t current_tx_size;
 extern SPI_HandleTypeDef hspi2;
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
+static inline void dcache_clean_range(const void *addr, uint32_t size)
+{
+    const uint32_t cache_line = 32U;
+    uint32_t start = ((uint32_t)addr) & ~(cache_line - 1U);
+    uint32_t end = ((uint32_t)addr + size + cache_line - 1U) & ~(cache_line - 1U);
+
+    if (size > 0U) {
+        SCB_CleanDCache_by_Addr((uint32_t *)start, end - start);
+    }
+}
 
 static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
@@ -89,30 +98,33 @@ void TxThread(void *argument)
     g_spi_tx_event_flags = osEventFlagsNew(NULL);
 
     while (1) {
-        osEventFlagsWait(master_event_flags, EVT_TX_START, osFlagsWaitAny, osWaitForever);
+        MSG_T msg;
+        if (osMessageQueueGet(tx_msg_queue, &msg, NULL, osWaitForever) != osOK) {
+            continue;
+        }
         start_time = HAL_GetTick();
 
-        /* Snapshot volatile variables to local NON-volatile copies */
-        uint8_t *tx_buf_local = (uint8_t *)current_tx_buf;
-        uint32_t tx_size_local = current_tx_size;
-
-        if (tx_buf_local != NULL && tx_size_local > 0) {
-            /* Caches DISABLED - use memory barriers to ensure MDMA writes visible to DMA */
+        if (msg.val_u32 != 0 && msg.aux_payload > 0 && msg.aux_payload <= JPEG_BUFFER_SIZE) {
+            /* Ensure DMA sees the latest JPEG payload (MDMA output lives in cacheable SRAM) */
+            dcache_clean_range((uint8_t *)msg.val_u32, msg.aux_payload);
+            /* Memory barriers keep ordering predictable when multiple DMA engines are active */
             __DSB();  // Ensure all previous memory writes complete
             __DMB();  // Ensure memory access ordering
             
 #if 1
-            if (tx_spi_wrapper(&hspi2, tx_buf_local, tx_size_local) == HAL_OK) {
-                // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, tx_size_local);
+            if (tx_spi_wrapper(&hspi2, (uint8_t *)msg.val_u32, msg.aux_payload) == HAL_OK) {
+                // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, msg.aux_payload);
             } else {
                 uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
             }
 #else
-            osDelay(17);  // Simulate SPI transmission delay for testing
+            osDelay(11);  // Simulate SPI transmission delay for testing
 #endif
+        } else if (msg.aux_payload > JPEG_BUFFER_SIZE) {
+            uprintf("%s:%d, TX: size too large (%lu), skipping\r\n", __FILE__, __LINE__, msg.aux_payload);
         }
 
         uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
-        osEventFlagsSet(master_event_flags, EVT_TX_DONE);
+        osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
     }
 }
