@@ -97,7 +97,7 @@ static void send_tx_msg(uint8_t buf_index)
     msg_init(&msg);
     msg.msg_id = MSG_STM32_FRAME_SPI_TX;
     msg.val_ptr = jpeg_buffer[buf_index];
-    msg.aux_payload = JPEG_BUFFER_SIZE;
+    msg.aux_payload = jpeg_sizes[buf_index];
     msg.ack = (int8_t)buf_index;
     msg.ctx = current_cycle_tag;   /* cycle tag */
     osMessageQueuePut(tx_msg_queue, &msg, 0, osWaitForever);
@@ -109,9 +109,9 @@ void MasterMsgPumpThread(void *argument)
 
     for (;;) {
         if (osMessageQueueGet(master_msg_queue, &msg, NULL, osWaitForever) == osOK) {
-            if (msg.ctx != current_cycle_tag) {
-                continue; /* stale completion */
-            }
+            // if (msg.ctx != current_cycle_tag) {
+            //     continue; /* stale completion */
+            // }
             switch (msg.msg_id) {
             case MSG_STM32_DCMI_CAPTURE:
                 osEventFlagsSet(master_event_flags, EVT_CAPTURE_DONE);
@@ -173,7 +173,6 @@ void MasterThread(void *argument)
         
         /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */
         if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
-            osDelay(3);
             expected_flags |= EVT_TX_DONE;
             send_tx_msg(tx_buf);
         }

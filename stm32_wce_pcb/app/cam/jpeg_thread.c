@@ -52,6 +52,23 @@ void JpegThread(void *argument)
             msg.aux_payload = 0;
         }
 
+
+        uint8_t frame_eoi = 0;
+        while (frame_eoi == 0) {
+            for (uint16_t i = jpeg_size_local - 32; i < jpeg_size_local - 1; i++) {
+                if (dst_buf[i] == 0xFF && dst_buf[i + 1] == 0xD9) {
+                    frame_eoi = 1;
+                    break;
+                }
+            }
+            osDelay(1);
+        }
+
+        for (uint16_t i = jpeg_size_local - 16; i < jpeg_size_local; i++) {
+            uprintf("%02X ", dst_buf[i]);
+        }
+        uprintf("\r\n");
+
         uprintf("   [JPEG] %lums\r\n", HAL_GetTick() - start_time);
         /* Signal completion to master */
         osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);

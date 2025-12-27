@@ -2,7 +2,7 @@
 #define __PC_TX_H__
 
 #define USE_TCP     1
-#define SERVER_IP   "192.168.127.1"
+#define SERVER_IP   "192.168.31.161"
 #define SERVER_PORT 65432
 
 #define PC_ERR (-1)

@@ -59,7 +59,6 @@ int get_frame(const int spi_fd, uint8_t *rx_data, uint32_t *rx_size_ptr) {
 #endif
 
 #ifdef SNAPSHOT_MODE_RX
-    (void)spi_wait_for_slave(spi_fd);
     if (spi_get_frame_size(spi_fd, rx_size_ptr) < SPI_SUCCESS) {
         return ERR;
     }

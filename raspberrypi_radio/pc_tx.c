@@ -68,7 +68,7 @@ int pc_send(int fd, uint8_t* buf, uint32_t size) {
 #else
     uint32_t tx_len = 0;
     uint32_t total_sent_bytes = 0;
-
+    
     sent_bytes = sendto(fd, size_to_bytes, 3, 0, (struct sockaddr*)&server_addr, sizeof(server_addr));
     if (sent_bytes != 3) {
         perror("send frame size (UDP)");

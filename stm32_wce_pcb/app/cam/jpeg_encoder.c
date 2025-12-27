@@ -149,33 +149,6 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
   timeout = 0;
   uint32_t last_size = 0;
   uint32_t stable_count = 0;
-  
-  while (timeout < JPEG_ENCODE_TIMEOUT_MS)
-  {
-    if (g_jpegEncodedSize == last_size)
-    {
-      stable_count++;
-      /* If size hasn't changed for 100ms, all data has been transferred */
-      /* Increased from 50ms to 100ms for safety with DMA mode */
-      if (stable_count >= 1)
-      {
-        break;
-      }
-    }
-    else
-    {
-      last_size = g_jpegEncodedSize;
-      stable_count = 0;
-    }
-    
-    osDelay(1);
-    timeout++;
-  }
-
-  if (timeout >= JPEG_ENCODE_TIMEOUT_MS)
-  {
-    return HAL_TIMEOUT;
-  }
 
   /* Additional safety: wait for JPEG encoding to be truly idle */
   /* This ensures MDMA output transfers are fully complete */

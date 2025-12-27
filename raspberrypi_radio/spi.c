@@ -50,7 +50,14 @@ int spi_open(int *spi_fd) {
     return SPI_SUCCESS;
 }
 
-int spi_wait_for_slave(const int spi_fd) {
+int spi_wait_for_slave_release(const int spi_fd) {
+  while (digitalRead(SPI_SIGNAL_PIN_WPI) != SPI_SIGNAL_HIGH) {
+    usleep(1);
+   }
+  return 0;
+}
+
+int spi_wait_for_slave_ready(const int spi_fd) {
 #ifdef SPI_GPIO_HS
     while (digitalRead(SPI_SIGNAL_PIN_WPI) != SPI_SIGNAL_LOW) {
         usleep(1);
@@ -91,11 +98,13 @@ int spi_get_frame_size(const int spi_fd, uint32_t *frame_size) {
         .len = 3,
     };
 
+    (void)spi_wait_for_slave_ready(spi_fd);
     ret_val = ioctl(spi_fd, SPI_IOC_MESSAGE(1), &tr);
     if (ret_val < 0) {
         perror("spi get frame size");
         return SPI_ERR;
     }
+    (void)spi_wait_for_slave_release(spi_fd);
     *frame_size = (rx[0] << 16) | (rx[1] << 8) | rx[2];
 
     return SPI_SUCCESS;
@@ -114,11 +123,12 @@ int spi_get_buf(const int spi_fd, uint8_t *buf, uint32_t *size_ptr) {
         txn_len = ((*size_ptr - offset) > SPI_TXN_CHUNK_SIZE) ? SPI_TXN_CHUNK_SIZE : (*size_ptr - offset);
         tr.rx_buf = (unsigned long)(buf + offset);
         tr.len = txn_len;
-        (void)spi_wait_for_slave(spi_fd);
+        (void)spi_wait_for_slave_ready(spi_fd);
         if (ioctl(spi_fd, SPI_IOC_MESSAGE(1), &tr) < 0) {
             perror("spi frame data recv");
             return SPI_ERR;
         }
+	(void)spi_wait_for_slave_release(spi_fd);
         offset += txn_len;
     }
 
