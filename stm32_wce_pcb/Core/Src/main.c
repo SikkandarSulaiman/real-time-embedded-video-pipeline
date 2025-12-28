@@ -112,8 +112,8 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM2_Init();
   MX_DCMI_Init();
-  MX_SPI2_Init();
   MX_JPEG_Init();
+  MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */

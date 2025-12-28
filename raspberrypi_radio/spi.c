@@ -12,6 +12,11 @@
 
 #include "spi.h"
 
+static uint8_t posedge_detected = 1;
+void slave_posedge_isr(void) {
+    posedge_detected = 1;
+}
+
 int spi_open(int *spi_fd) {
     uint8_t mode = SPI_MODE;
     uint8_t bits_per_word = SPI_BITS_PER_WORD;
@@ -45,6 +50,11 @@ int spi_open(int *spi_fd) {
     }
 
     pinMode(SPI_SIGNAL_PIN_WPI, INPUT);
+
+    if (-1 == wiringPiISR(SPI_SIGNAL_PIN_WPI, INT_EDGE_RISING, &slave_posedge_isr)) {
+        perror("wiringPi ISR setup");
+        return SPI_ERR;
+    }
 #endif
 
     return SPI_SUCCESS;
@@ -59,9 +69,19 @@ int spi_wait_for_slave_release(const int spi_fd) {
 
 int spi_wait_for_slave_ready(const int spi_fd) {
 #ifdef SPI_GPIO_HS
-    while (digitalRead(SPI_SIGNAL_PIN_WPI) != SPI_SIGNAL_LOW) {
+    uint32_t wait_time_us = 0U;
+    uint32_t timeout = 1000000U;
+    
+    while (1) {
+        int pin_low = (digitalRead(SPI_SIGNAL_PIN_WPI) == SPI_SIGNAL_LOW);
+        int edge_ok = (wait_time_us >= timeout) || posedge_detected;
+        
+        if (pin_low && edge_ok) break;
+        
         usleep(1);
+        wait_time_us++;
     }
+    posedge_detected = 0;
 #else
     uint8_t tx = 0xCDU;
     uint8_t rx = 0x00U;
@@ -104,7 +124,7 @@ int spi_get_frame_size(const int spi_fd, uint32_t *frame_size) {
         perror("spi get frame size");
         return SPI_ERR;
     }
-    (void)spi_wait_for_slave_release(spi_fd);
+    // (void)spi_wait_for_slave_release(spi_fd);
     *frame_size = (rx[0] << 16) | (rx[1] << 8) | rx[2];
 
     return SPI_SUCCESS;
@@ -128,7 +148,7 @@ int spi_get_buf(const int spi_fd, uint8_t *buf, uint32_t *size_ptr) {
             perror("spi frame data recv");
             return SPI_ERR;
         }
-	(void)spi_wait_for_slave_release(spi_fd);
+	    // (void)spi_wait_for_slave_release(spi_fd);
         offset += txn_len;
     }
 

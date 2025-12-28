@@ -6,8 +6,9 @@
 #include "cache_utils.h"
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
-#define SPI_TX_MODE 1
-#define SPI_TX_COMPLETE_FLAG  0x01U
+#define SPI_TX_MODE             1
+#define SPI_TX_COMPLETE_FLAG    0x01U
+#define SPI_CHUNK_WAIT_TIME_US  20U
 
 extern SPI_HandleTypeDef hspi2;
 
@@ -53,7 +54,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     frame_size[1] = (Size >> 8) & 0xFF;
     frame_size[2] = Size & 0xFF;
     
-    delay_us(100);
+    delay_us(SPI_CHUNK_WAIT_TIME_US);
     SPI_SIGNAL_PIN_LOW();
     ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
     SPI_SIGNAL_PIN_HIGH();
@@ -64,7 +65,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
         {
             chunk_size = Size - offset;
         }
-        delay_us(100);
+        delay_us(SPI_CHUNK_WAIT_TIME_US);
         SPI_SIGNAL_PIN_LOW();
         ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, chunk_size, HAL_MAX_DELAY);
         SPI_SIGNAL_PIN_HIGH();
