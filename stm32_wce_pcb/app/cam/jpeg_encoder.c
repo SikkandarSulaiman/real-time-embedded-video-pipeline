@@ -147,12 +147,10 @@ HAL_StatusTypeDef JPEG_EncodeImage(JPEG_HandleTypeDef *hjpeg,
 
   /* Wait for encoding to complete and all data transferred */
   timeout = 0;
-  uint32_t last_size = 0;
-  uint32_t stable_count = 0;
 
   /* Additional safety: wait for JPEG encoding to be truly idle */
   /* This ensures MDMA output transfers are fully complete */
-  while ((hjpeg->State != HAL_JPEG_STATE_READY) && (timeout < JPEG_ENCODE_TIMEOUT_MS + 100U))
+  while ((hjpeg->State != HAL_JPEG_STATE_READY) && (timeout < JPEG_ENCODE_TIMEOUT_MS))
   {
     osDelay(1);
     timeout++;

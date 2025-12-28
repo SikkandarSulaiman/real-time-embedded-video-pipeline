@@ -3,6 +3,7 @@
 #include "cam_hal.h"
 #include "utils.h"
 #include "message.h"
+#include "cache_utils.h"
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE 1
@@ -11,16 +12,6 @@
 extern SPI_HandleTypeDef hspi2;
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
-static inline void dcache_clean_range(const void *addr, uint32_t size)
-{
-    const uint32_t cache_line = 32U;
-    uint32_t start = ((uint32_t)addr) & ~(cache_line - 1U);
-    uint32_t end = ((uint32_t)addr + size + cache_line - 1U) & ~(cache_line - 1U);
-
-    if (size > 0U) {
-        SCB_CleanDCache_by_Addr((uint32_t *)start, end - start);
-    }
-}
 
 static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
@@ -62,7 +53,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     frame_size[1] = (Size >> 8) & 0xFF;
     frame_size[2] = Size & 0xFF;
     
-    delay_us(10);
+    delay_us(100);
     SPI_SIGNAL_PIN_LOW();
     ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
     SPI_SIGNAL_PIN_HIGH();
@@ -93,6 +84,8 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 void TxThread(void *argument)
 {
     uint32_t start_time = 0;
+    uint32_t tx_size = 0;
+    uint8_t *tx_buffer = NULL;
     uprintf("%s:%d, TX Thread Started\r\n", __FILE__, __LINE__);
 
     g_spi_tx_event_flags = osEventFlagsNew(NULL);
@@ -104,25 +97,39 @@ void TxThread(void *argument)
         }
         start_time = HAL_GetTick();
 
-        if (msg.val_u32 != 0 && msg.aux_payload > 0 && msg.aux_payload <= JPEG_BUFFER_SIZE) {
-            /* Ensure DMA sees the latest JPEG payload (MDMA output lives in cacheable SRAM) */
-            dcache_clean_range((uint8_t *)msg.val_u32, msg.aux_payload);
-            /* Memory barriers keep ordering predictable when multiple DMA engines are active */
-            __DSB();  // Ensure all previous memory writes complete
-            __DMB();  // Ensure memory access ordering
-            
-#if 1
-            if (tx_spi_wrapper(&hspi2, (uint8_t *)msg.val_u32, msg.aux_payload) == HAL_OK) {
-                // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, msg.aux_payload);
-            } else {
-                uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
-            }
-#else
-            osDelay(11);  // Simulate SPI transmission delay for testing
-#endif
-        } else if (msg.aux_payload > JPEG_BUFFER_SIZE) {
-            uprintf("%s:%d, TX: size too large (%lu), skipping\r\n", __FILE__, __LINE__, msg.aux_payload);
+        tx_buffer = msg.buf.addr;
+        tx_size = msg.buf.size;
+
+        if (tx_buffer == NULL) {
+            uprintf("%s:%d, TX: Invalid buffer address\r\n", __FILE__, __LINE__);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
         }
+        
+        if (tx_size == 0 || tx_size > JPEG_BUFFER_SIZE) {
+            uprintf("%s:%d, TX: Invalid buffer size %d skipping\r\n", __FILE__, __LINE__, tx_size);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
+        }
+
+        /* Ensure DMA sees the latest JPEG payload (MDMA output lives in cacheable SRAM) */
+        cache_dcache_clean_range(tx_buffer, tx_size);
+        /* Memory barriers keep ordering predictable when multiple DMA engines are active */
+        __DSB();  // Ensure all previous memory writes complete
+        __DMB();  // Ensure memory access ordering
+        
+#if 1
+        if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {
+            uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
+        }
+#else
+        osDelay(11);  // Simulate SPI transmission delay for testing
+#endif
 
         uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
         osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);

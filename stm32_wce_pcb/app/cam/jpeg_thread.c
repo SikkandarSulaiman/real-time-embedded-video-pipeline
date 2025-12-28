@@ -3,28 +3,25 @@
 #include "jpeg_encoder.h"
 #include "jpeg.h"
 #include "message.h"
+#include "cache_utils.h"
 
 extern JPEG_HandleTypeDef hjpeg;
 
-static inline void dcache_clean_invalidate_range(const void *addr, uint32_t size)
-{
-    const uint32_t cache_line = 32U;
-    uint32_t start = ((uint32_t)addr) & ~(cache_line - 1U);
-    uint32_t end = ((uint32_t)addr + size + cache_line - 1U) & ~(cache_line - 1U);
-
-    if (size > 0U) {
-        SCB_CleanInvalidateDCache_by_Addr((uint32_t *)start, end - start);
-    }
-}
-
 void JpegThread(void *argument)
 {
-    uint32_t start_time = 0;;
+    uint32_t start_time = 0;
+    uint32_t jpeg_size_local = 0;
+    uint8_t *src_buf = NULL;
+    uint8_t *dst_buf = NULL;
+    uint8_t jpeg_eoi_detected = 0;
+    uint8_t jpeg_eoi_timeout_ms = 0;
     uprintf("%s:%d, JPEG Thread Started\r\n", __FILE__, __LINE__);
 
     while (1) {
         MSG_T msg;
-        uint32_t jpeg_size_local = 0;
+        jpeg_size_local = 0;
+        jpeg_eoi_detected = 0;
+        jpeg_eoi_timeout_ms = 10;
 
         /* Wait for command from master */
         if (osMessageQueueGet(jpeg_msg_queue, &msg, NULL, osWaitForever) != osOK) {
@@ -32,45 +29,55 @@ void JpegThread(void *argument)
         }
         start_time = HAL_GetTick();
 
-        uint8_t *src_buf = (uint8_t *)msg.val_u32;
-        uint8_t *dst_buf = (uint8_t *)msg.aux_payload;
+        src_buf = msg.bufs.input;
+        dst_buf = msg.bufs.ouput;
+        msg.buf.size = 0;
 
-        if (src_buf != NULL && dst_buf != NULL) {
-            if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &jpeg_size_local) == HAL_OK) {
-                /* Flush JPEG output to RAM for subsequent DMA reads */
-                dcache_clean_invalidate_range(dst_buf, jpeg_size_local);
-                /* STRONG barriers: Ensure MDMA writes flushed from write buffers and visible across bus matrix */
-                __DSB();  // Data Synchronization Barrier - flush write buffers
-                __DMB();  // Data Memory Barrier - ensure memory transactions ordered
-                __ISB();  // Instruction Synchronization Barrier - flush pipeline
-                msg.aux_payload = jpeg_size_local;
-            } else {
-                uprintf("%s:%d, JPEG: Failed\r\n", __FILE__, __LINE__);
-                msg.aux_payload = 0;
-            }
-        } else {
-            msg.aux_payload = 0;
+        if (NULL == src_buf || NULL == dst_buf) {
+            uprintf("%s:%d, JPEG: Invalid input/output buffer %p, %p\r\n", __FILE__, __LINE__, src_buf, dst_buf);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
         }
 
+        /* Ensure MDMA sees the latest YUV data when cache is enabled */
+        cache_dcache_clean_range(src_buf, FRAME_BUFFER_SIZE);
 
-        uint8_t frame_eoi = 0;
-        while (frame_eoi == 0) {
-            for (uint16_t i = jpeg_size_local - 32; i < jpeg_size_local - 1; i++) {
+        if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &jpeg_size_local) == HAL_OK) {
+            /* Flush JPEG output to RAM for subsequent DMA reads */
+            cache_dcache_clean_invalidate_range(dst_buf, jpeg_size_local);
+            /* STRONG barriers: Ensure MDMA writes flushed from write buffers and visible across bus matrix */
+            __DSB();  // Data Synchronization Barrier - flush write buffers
+            __DMB();  // Data Memory Barrier - ensure memory transactions ordered
+            __ISB();  // Instruction Synchronization Barrier - flush pipeline
+        } else {
+            uprintf("%s:%d, JPEG: Failed\r\n", __FILE__, __LINE__);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
+        }
+
+        while ((jpeg_eoi_detected == 0) && (jpeg_eoi_timeout_ms > 0)) {
+            uint32_t start = (jpeg_size_local > 32U) ? (jpeg_size_local - 32U) : 0U;
+            for (uint32_t i = start; i + 1U < jpeg_size_local; i++) {
                 if (dst_buf[i] == 0xFF && dst_buf[i + 1] == 0xD9) {
-                    frame_eoi = 1;
+                    jpeg_eoi_detected = 1;
                     break;
                 }
             }
-            osDelay(1);
+            if (0 == jpeg_eoi_detected) osDelay(1);
+            jpeg_eoi_timeout_ms--;
         }
 
-        for (uint16_t i = jpeg_size_local - 16; i < jpeg_size_local; i++) {
-            uprintf("%02X ", dst_buf[i]);
+        if (jpeg_eoi_detected == 0) {
+            uprintf("%s:%d, JPEG: EOI not detected within timeout\r\n", __FILE__, __LINE__);
+            msg.ack = -1; /* indicate failure */
+            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            continue;
         }
-        uprintf("\r\n");
 
+        msg.buf.size = jpeg_size_local;
         uprintf("   [JPEG] %lums\r\n", HAL_GetTick() - start_time);
-        /* Signal completion to master */
         osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
     }
 }

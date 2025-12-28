@@ -31,44 +31,18 @@ struct  \
     uint32_t    _ARG0_;   \
 }_NAME_
 
-#define DEFINE_MSG_PAYLOAD_WITH_2_U16_ARGS(_NAME_, _ARG0_, _ARG1_)  \
+#define DEFINE_MSG_PAYLOAD_WITH_2_U8PTR_ARGS(_NAME_, _ARG0_, _ARG1_)  \
 struct  \
 {   \
-    uint16_t     _ARG0_;   \
-    uint16_t     _ARG1_;   \
+    uint8_t     *_ARG0_;   \
+    uint8_t     *_ARG1_;   \
 }_NAME_
 
-#define DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(_NAME_, _ARG0_, _ARG1_, _ARG2_, _ARG3_)  \
+#define DEFINE_MSG_PAYLOAD_WITH_1_U8PTR_1_U32_ARGS(_NAME_, _ARG0_, _ARG1_)  \
 struct  \
 {   \
-    uint8_t     _ARG0_;   \
-    uint8_t     _ARG1_;   \
-    uint8_t     _ARG2_;   \
-    uint8_t     _ARG3_;   \
-}_NAME_
-
-#define DEFINE_MSG_PAYLOAD_WITH_1_U8_1_U16_1_U8_ARG(_NAME_, _ARG0_, _ARG1_, _ARG2_)  \
-struct  \
-{   \
-    uint8_t     _ARG0_;   \
-    uint16_t    _ARG1_;   \
-    uint8_t    _ARG2_;   \
-}_NAME_
-
-#define DEFINE_MSG_PAYLOAD_WITH_2_U8_1_U16_ARG(_NAME_, _ARG0_, _ARG1_,_ARG2_)  \
-struct  \
-{   \
-    uint8_t     _ARG0_;   \
-    uint8_t     _ARG1_;   \
-    uint16_t    _ARG2_;   \
-}_NAME_
-
-#define DEFINE_MSG_PAYLOAD_WITH_1_U16_2_U8_ARGS(_NAME_, _ARG0_, _ARG1_,_ARG2_)  \
-struct  \
-{   \
-    uint16_t     _ARG0_;   \
-    uint8_t      _ARG1_;   \
-    uint8_t      _ARG2_;   \
+    uint8_t     *_ARG0_;   \
+    uint32_t    _ARG1_;   \
 }_NAME_
 
 #if defined(_MSC_VER)
@@ -79,6 +53,17 @@ struct  \
 #else
 #define MSG_PACKED
 #endif
+
+#define DECLARE_ALL_STANDARD_WORD_SIZE_PAYLOADS(prefix) \
+    bool prefix##_bool;         \
+    int8_t prefix##_s8;         \
+    int16_t prefix##_s16;       \
+    int32_t prefix##_s32;       \
+    uint8_t prefix##_u8;        \
+    uint16_t prefix##_u16;      \
+    uint32_t prefix##_u32;      \
+    float prefix##_f32;         \
+    void* prefix##_ptr;
 
 typedef struct MSG_PACKED {
     uint8_t start_byte;
@@ -96,19 +81,32 @@ typedef struct MSG_PACKED {
     };
     union
     {
-        bool val_bool;
-        int8_t val_s8;
-        int16_t val_s16;
-        int32_t val_s32;
-        uint8_t val_u8;
-        uint16_t val_u16;
-        uint32_t val_u32;
-        float val_f32;
-        uint8_t payload[4];
-        void* val_ptr;
-        DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(buf_index, _unused0_, _unused1_, available, val);
+        /* 4-byte generic mappings for Word 1 */
+        bool val1_bool;
+        int8_t val1_s8;
+        int16_t val1_s16;
+        int32_t val1_s32;
+        uint8_t val1_u8;
+        uint16_t val1_u16;
+        uint32_t val1_u32;
+        float val1_f32;
+        void* val1_ptr;
+        /* 4-byte generic mappings for Word 2 */
+        bool val2_bool;
+        int8_t val2_s8;
+        int16_t val2_s16;
+        int32_t val2_s32;
+        uint8_t val2_u8;
+        uint16_t val2_u16;
+        uint32_t val2_u32;
+        float val2_f32;
+        void* val2_ptr;
+        /* max payload field size */
+        uint8_t payload[8];
+        /* custom payloads */
+        DEFINE_MSG_PAYLOAD_WITH_1_U8PTR_1_U32_ARGS(buf, addr, size); /* Generic buffer address and size */
+        DEFINE_MSG_PAYLOAD_WITH_2_U8PTR_ARGS(bufs, input, ouput); /* for JPEG compress */
     };
-    uint32_t aux_payload;
     int8_t ack;
     uint8_t ctx;
     uint8_t crc; /* reserved: for future use */

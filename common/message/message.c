@@ -12,8 +12,8 @@ void msg_init(MSG_PTR msg)
     msg->crc = 0;
     msg->priority = MSG_PRIO_DEFAULT;
     msg->msg_id = MSG_ID_MAX;
-    msg->val_u32 = 0;
-    msg->aux_payload = 0;
+    msg->val1_u32 = 0;
+    msg->val2_u32 = 0;
     msg->ack = 0; /* Neutral ACK by default */
-    msg->ctx = 0;
+    msg->ctx = 0xFF;
 }

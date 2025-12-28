@@ -73,8 +73,8 @@ static void send_capture_msg(uint8_t buf_index)
     MSG_T msg;
     msg_init(&msg);
     msg.msg_id = MSG_STM32_DCMI_CAPTURE;
-    msg.val_ptr = framebuffer[buf_index];
-    msg.aux_payload = FRAME_BUFFER_SIZE;
+    msg.buf.addr = framebuffer[buf_index];
+    msg.buf.size = FRAME_BUFFER_SIZE;
     msg.ctx = current_cycle_tag; /* cycle tag */
     osMessageQueuePut(capture_msg_queue, &msg, 0, osWaitForever);
 }
@@ -84,9 +84,8 @@ static void send_jpeg_msg(uint8_t in_buf_index, uint8_t out_buf_index)
     MSG_T msg;
     msg_init(&msg);
     msg.msg_id = MSG_STM32_JPEG_COMPRESS;
-    msg.val_ptr = framebuffer[in_buf_index];
-    msg.aux_payload = (uint32_t)jpeg_buffer[out_buf_index];
-    msg.ack = (int8_t)out_buf_index; /* buffer index */
+    msg.bufs.input = framebuffer[in_buf_index];
+    msg.bufs.ouput = jpeg_buffer[out_buf_index];
     msg.ctx = current_cycle_tag;     /* cycle tag */
     osMessageQueuePut(jpeg_msg_queue, &msg, 0, osWaitForever);
 }
@@ -96,9 +95,8 @@ static void send_tx_msg(uint8_t buf_index)
     MSG_T msg;
     msg_init(&msg);
     msg.msg_id = MSG_STM32_FRAME_SPI_TX;
-    msg.val_ptr = jpeg_buffer[buf_index];
-    msg.aux_payload = jpeg_sizes[buf_index];
-    msg.ack = (int8_t)buf_index;
+    msg.buf.addr = jpeg_buffer[buf_index];
+    msg.buf.size = jpeg_sizes[buf_index];
     msg.ctx = current_cycle_tag;   /* cycle tag */
     osMessageQueuePut(tx_msg_queue, &msg, 0, osWaitForever);
 }
@@ -114,15 +112,42 @@ void MasterMsgPumpThread(void *argument)
             // }
             switch (msg.msg_id) {
             case MSG_STM32_DCMI_CAPTURE:
+                if (msg.ack < 0) {
+                    uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);
+                    break;
+                }
                 osEventFlagsSet(master_event_flags, EVT_CAPTURE_DONE);
                 break;
             case MSG_STM32_JPEG_COMPRESS:
-                if ((uint8_t)msg.ack < JPEG_BUFFER_COUNT) {
-                    jpeg_sizes[(uint8_t)msg.ack] = msg.aux_payload;
+
+                /* Get JPEG index from the processed input buffer index,
+                since the output buffer byte is re-used for passing JPEG size */
+                uint8_t jpeg_index = 0xFF;
+                if (framebuffer[0] == msg.bufs.input) {
+                    jpeg_index = 0;
+                } else if (framebuffer[1] == msg.bufs.input) {
+                    jpeg_index = 1;
+                } else {
+                    uprintf("%s:%d, JPEG: Unknown input buffer %p\r\n", __FILE__, __LINE__, msg.bufs.input);
+                    break;
                 }
+
+                /* Check if the conversion is successful, otherwise clear stale data */
+                if (msg.ack < 0) {
+                    uprintf("%s:%d, JPEG: Compression failed\r\n", __FILE__, __LINE__);
+                    jpeg_sizes[jpeg_index] = 0;
+                    memset(jpeg_buffer[jpeg_index], 0, JPEG_BUFFER_SIZE);
+                    break;
+                }
+
+                jpeg_sizes[jpeg_index] = msg.buf.size;
                 osEventFlagsSet(master_event_flags, EVT_JPEG_DONE);
                 break;
             case MSG_STM32_FRAME_SPI_TX:
+                if (msg.ack < 0) {
+                    uprintf("%s:%d, TX: Transmission failed\r\n", __FILE__, __LINE__);
+                    break;
+                }
                 osEventFlagsSet(master_event_flags, EVT_TX_DONE);
                 break;
             default:
@@ -164,7 +189,7 @@ void MasterThread(void *argument)
         /* Start capture */
         expected_flags = EVT_CAPTURE_DONE;
         send_capture_msg(cap_buf);
-        
+
         /* JPEG compression pipeline */
         if (cycle_num > 0) {
             expected_flags |= EVT_JPEG_DONE;
