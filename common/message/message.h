@@ -18,12 +18,42 @@ typedef enum MSG_PRIO {
     MSG_PRIO_HIGHEST = 255U
 } MSG_PRIO_T;
 
+#define MSG_SRC_ID_NONE         0x00U
+#define MSG_SRC_ID_WCEPCB       0x01U
+#define MSG_SRC_ID_RADIO        0x02U
+#define MSG_SRC_ID_RECVR        0x03U
+
+#define MSG_DEST_ID_NONE        0x0U
+#define MSG_DEST_ID_WCEPCB      (1 << 0)
+#define MSG_DEST_ID_RADIO       (1 << 1)
+#define MSG_DEST_ID_RECVR       (1 << 2)
+
+#define MSG_ORIGIN_INTERNAL       0x0U
+#define MSG_ORIGIN_EXTERNAL       0x1U
+
+#define MSG_TYPE_FRAME_CHUNK        0x0U
+#define MSG_TYPE_MEM_BLOCK          0x1U
+#define MSG_TYPE_COMMAND            0x2U
+#define MSG_TYPE_ERROR              0x3U
+
+#define MSG_ACTION_CAPTURE_FRAME     0x01U
+#define MSG_ACTION_COMPRESS_JPEG     0x02U
+#define MSG_ACTION_TRANSMIT_FRAME    0x03U
+#define MSG_ACTION_START_JPEG_RX     0x04U
+#define MSG_ACTION_HANDSHAKE         0x05U
+
 typedef enum {
-    MSG_STM32_DCMI_CAPTURE,
-    MSG_STM32_JPEG_COMPRESS,
-    MSG_STM32_FRAME_SPI_TX,
+    MSG_WCEPCB_DCMI_CAPTURE = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_CAPTURE_FRAME), // 0x20
+    MSG_WCEPCB_JPEG_COMPRESS = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_COMPRESS_JPEG), // 0x22
+    MSG_WCEPCB_FRAME_SPI_TX = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_TRANSMIT_FRAME), // 0x23
+    MSG_JPEG_FRAME_READY_1 = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RADIO << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_FRAME_CHUNK << 5) | (MSG_ACTION_START_JPEG_RX), // 0xC84
+    MSG_JPEG_FRAME_READY_2 = (MSG_SRC_ID_RADIO << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_FRAME_CHUNK << 5) | (MSG_ACTION_START_JPEG_RX), // 0x1284
+    MSG_WCEPCB_RADIO_HANDSHAKE = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RADIO << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x4105
+    MSG_WCEPCB_RECVR_HANDSHAKE = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x4305
+    MSG_RADIO_RECVR_HANDSHAKE = (MSG_SRC_ID_RADIO << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x2205
     MSG_ID_MAX
 } MSG_ID_T;
+
 
 #define DEFINE_MSG_PAYLOAD_WITH_1_U32_ARG(_NAME_, _ARG0_)  \
 struct  \
@@ -72,11 +102,12 @@ typedef struct MSG_PACKED {
     {
         uint16_t msg_id;
         struct {
-            uint8_t src_id : 3;
-            uint8_t dest_id : 3;
+            uint8_t src_id : 2;
+            uint8_t dest_id : 4;
             uint8_t reserved : 2;
-            uint8_t type: 4;
-            uint8_t action : 4;
+            uint8_t origin: 1;
+            uint8_t type: 2;
+            uint8_t action : 5;
         };
     };
     union

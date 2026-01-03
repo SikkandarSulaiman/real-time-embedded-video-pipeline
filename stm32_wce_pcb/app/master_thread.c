@@ -72,7 +72,7 @@ static void send_capture_msg(uint8_t buf_index)
 {
     MSG_T msg;
     msg_init(&msg);
-    msg.msg_id = MSG_STM32_DCMI_CAPTURE;
+    msg.msg_id = MSG_WCEPCB_DCMI_CAPTURE;
     msg.buf.addr = framebuffer[buf_index];
     msg.buf.size = FRAME_BUFFER_SIZE;
     msg.ctx = current_cycle_tag; /* cycle tag */
@@ -83,7 +83,7 @@ static void send_jpeg_msg(uint8_t in_buf_index, uint8_t out_buf_index)
 {
     MSG_T msg;
     msg_init(&msg);
-    msg.msg_id = MSG_STM32_JPEG_COMPRESS;
+    msg.msg_id = MSG_WCEPCB_JPEG_COMPRESS;
     msg.bufs.input = framebuffer[in_buf_index];
     msg.bufs.ouput = jpeg_buffer[out_buf_index];
     msg.ctx = current_cycle_tag;     /* cycle tag */
@@ -94,7 +94,7 @@ static void send_tx_msg(uint8_t buf_index)
 {
     MSG_T msg;
     msg_init(&msg);
-    msg.msg_id = MSG_STM32_FRAME_SPI_TX;
+    msg.msg_id = MSG_WCEPCB_FRAME_SPI_TX;
     msg.buf.addr = jpeg_buffer[buf_index];
     msg.buf.size = jpeg_sizes[buf_index];
     msg.ctx = current_cycle_tag;   /* cycle tag */
@@ -111,14 +111,14 @@ void MasterMsgPumpThread(void *argument)
             //     continue; /* stale completion */
             // }
             switch (msg.msg_id) {
-            case MSG_STM32_DCMI_CAPTURE:
+            case MSG_WCEPCB_DCMI_CAPTURE:
                 if (msg.ack < 0) {
                     uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);
                     break;
                 }
                 osEventFlagsSet(master_event_flags, EVT_CAPTURE_DONE);
                 break;
-            case MSG_STM32_JPEG_COMPRESS:
+            case MSG_WCEPCB_JPEG_COMPRESS:
 
                 /* Get JPEG index from the processed input buffer index,
                 since the output buffer byte is re-used for passing JPEG size */
@@ -143,7 +143,7 @@ void MasterMsgPumpThread(void *argument)
                 jpeg_sizes[jpeg_index] = msg.buf.size;
                 osEventFlagsSet(master_event_flags, EVT_JPEG_DONE);
                 break;
-            case MSG_STM32_FRAME_SPI_TX:
+            case MSG_WCEPCB_FRAME_SPI_TX:
                 if (msg.ack < 0) {
                     uprintf("%s:%d, TX: Transmission failed\r\n", __FILE__, __LINE__);
                     break;

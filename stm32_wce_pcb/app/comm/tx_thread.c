@@ -10,6 +10,8 @@
 #define SPI_TX_COMPLETE_FLAG    0x01U
 #define SPI_CHUNK_WAIT_TIME_US  20U
 
+#define USE_CONTROL_FRAME_TX
+
 extern SPI_HandleTypeDef hspi2;
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
@@ -49,16 +51,35 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     HAL_StatusTypeDef ret = HAL_OK;
     uint8_t frame_size[3] = {0};
     uint32_t offset = 0U, chunk_size = (4*1024U);
-    
+    uint8_t msg[16] = {0xAA, 0x40, 0x09, 0x00, 0x04, 0x02, 0x00, 0x4C, 0x00, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x55};
+
+#ifndef USE_CONTROL_FRAME_TX
     frame_size[0] = (Size >> 16) & 0xFF;
     frame_size[1] = (Size >> 8) & 0xFF;
     frame_size[2] = Size & 0xFF;
-    
+#else
+    msg[8] = (Size >> 16) & 0xFF;
+    msg[7] = (Size >> 8) & 0xFF;
+    msg[6] = Size & 0xFF;
+#endif
+
     delay_us(SPI_CHUNK_WAIT_TIME_US);
     SPI_SIGNAL_PIN_LOW();
+#ifndef USE_CONTROL_FRAME_TX
     ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
+#else
+    ret = HAL_SPI_Transmit(hspi, msg, 16, HAL_MAX_DELAY);
+#endif
     SPI_SIGNAL_PIN_HIGH();
-    
+
+#ifdef USE_CONTROL_FRAME_TX
+    uprintf("%s:%d, TX Message: ", __FILE__, __LINE__);
+    for (uint8_t i = 0; i < 16; i++) {
+        uprintf("%02X ", msg[i]);
+    }
+    uprintf("\r\n");
+#endif
+
     while (offset < Size)
     {
         if ((Size - offset) < chunk_size)
