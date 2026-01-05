@@ -1,10 +1,10 @@
 #include "tcp_channel.h"
-#include "../utils/log.h"
-#include "../utils/msg_queue.h"
-#include "../utils/task_queues.h"
-#include "../utils/message_router.h"
-#include "../utils/shared_buffers.h"
-#include "../common/message/message.h"
+#include "log.h"
+#include "msg_queue.h"
+#include "task_queues.h"
+#include "message_router.h"
+#include "shared_buffers.h"
+#include "message.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -148,6 +148,69 @@ int tcp_channel_setup(void) {
 
 /* ===== Message Queue Worker Thread Implementation ===== */
 
+/* Handler for CMD_EXEC operations */
+static void handle_exec(MSG_T *msg) {
+    switch (msg->param) {
+        case PARAM_EXEC_OPEN:
+            LOG_DEBUG("TCP worker: OPEN command");
+            msg->ack = (tcp_channel_open() == 0) ? 1 : -1;
+            break;
+
+        case PARAM_EXEC_CLOSE:
+            LOG_DEBUG("TCP worker: CLOSE command");
+            msg->ack = (tcp_channel_close() == 0) ? 1 : -1;
+            break;
+
+        case PARAM_EXEC_SEND:
+            msg->ack = 1;
+#ifndef TEMPORARILY_DISABLE_TCP
+            LOG_DEBUG("TCP worker: SEND command %d", msg->p2);
+            msg->ack = -1;
+            {
+                uint32_t len = msg->p2;
+                const uint8_t *buffer_addr;
+                
+                if (len > 0) {
+                    if (len <= 4) {
+                        /* Small data (≤4 bytes) stored in payload field */
+                        buffer_addr = (const uint8_t *)&msg->payload[0];
+                        LOG_DEBUG("TCP worker: sending %u bytes from inline payload", len);
+                    } else {
+                        /* Large data uses shared buffer */
+                        buffer_addr = shared_buf_get((uint8_t)msg->val1_u32);
+                        if (!buffer_addr) {
+                            LOG_ERROR("TCP worker: invalid send buffer id %u", msg->val1_u32);
+                            break;
+                        }
+                        if (msg->val1_u32 == SHARED_BUF_HDR) {
+                            LOG_DEBUG("TCP worker: Sending header with frame size %u", *((uint32_t *)buffer_addr));
+                        }
+                        LOG_DEBUG("TCP worker: sending %u bytes from shared buffer %u", len, msg->val1_u32);
+                    }
+                    int rc = tcp_channel_send(buffer_addr, len, 0);
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    msg->p2 = (uint16_t)len;
+                } else {
+                    LOG_ERROR("TCP worker: invalid send len %u", len);
+                }
+            }
+#endif
+            break;
+
+        case PARAM_EXEC_RECV:
+            LOG_DEBUG("TCP worker: RECV command %d", msg->p2);
+            tcp_channel_recv(NULL, 0, NULL, 0);
+            msg->ack = -1;
+            LOG_WARN("TCP worker: RECV not implemented");
+            break;
+
+        default:
+            LOG_WARN("TCP worker: unknown EXEC param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
+}
+
 /* TCP worker thread - processes requests from message queue */
 static void* tcp_channel_worker_thread(void *arg) {
     (void)arg;
@@ -166,53 +229,38 @@ static void* tcp_channel_worker_thread(void *arg) {
             continue;
         }
 
-        /* Handle message based on cmd/param */
-        if (msg.cmd != CMD_EXECUTE) {
-            LOG_WARN("TCP worker: unsupported cmd 0x%02X", msg.cmd);
-            msg.ack = -1;
-        } else {
-            switch (msg.param) {
-            case PARAM_EXEC_OPEN:
-                LOG_INFO("TCP worker: OPEN command");
-                msg.ack = (tcp_channel_open() == 0) ? 1 : -1;  /* ack = 0 (success) */
+        /* Handle message based on command */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DEBUG("TCP worker: INIT");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_CLOSE:
-                LOG_INFO("TCP worker: CLOSE command");
-                msg.ack = (tcp_channel_close() == 0) ? 1 : -1;
+                
+            case CMD_START:
+                LOG_DEBUG("TCP worker: START");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_SEND:
-            msg.ack = 1;
-#ifndef TEMPORARILY_DISABLE_TCP
-            LOG_INFO("TCP worker: SEND command %d", msg.p2);
-                msg.ack = -1;
-                {
-                    const uint8_t *payload = (const uint8_t *)shared_buf_get((uint8_t)msg.val1_u32);
-                    uint32_t len = msg.p2;
-                    if (payload && len > 0) {
-                        int rc = tcp_channel_send(payload, len, 0);
-                        msg.ack = (rc == 0) ? 1 : -1;
-                        msg.p2 = (uint16_t)len;
-                    } else {
-                        LOG_ERROR("TCP worker: invalid send buffer id %u", msg.val1_u32);
-                    }
-                }
-#endif
+                
+            case CMD_STOP:
+                LOG_DEBUG("TCP worker: STOP");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_RECV:
-                LOG_INFO("TCP worker: RECV command %d", msg.p2);
-                tcp_channel_recv(NULL, 0, NULL, 0);
-                msg.ack = -1;
-                LOG_WARN("TCP worker: RECV not implemented");
+                
+            case CMD_EXEC:
+                /* Delegate to handler function */
+                handle_exec(&msg);
                 break;
+                
             default:
-                LOG_WARN("TCP worker: unknown param 0x%02X", msg.param);
-                msg.ack = -1;  /* ack = -1 (error) */
+                LOG_WARN("TCP worker: unsupported cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
                 break;
-            }
         }
         
         /* Route response back to sender */
-        route_message(&msg);
+        if (msg.ack != 0) {
+            route_message(&msg);
+        }
     }
     
     LOG_INFO("TCP channel worker thread stopped");

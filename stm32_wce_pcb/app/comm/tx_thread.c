@@ -72,7 +72,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
 #endif
     SPI_SIGNAL_PIN_HIGH();
 
-#ifdef USE_CONTROL_FRAME_TX
+#if 0
     uprintf("%s:%d, TX Message: ", __FILE__, __LINE__);
     for (uint8_t i = 0; i < 16; i++) {
         uprintf("%02X ", msg[i]);
@@ -136,11 +136,11 @@ void TxThread(void *argument)
             continue;
         }
 
-        /* Ensure DMA sees the latest JPEG payload (MDMA output lives in cacheable SRAM) */
-        cache_dcache_clean_range(tx_buffer, tx_size);
-        /* Memory barriers keep ordering predictable when multiple DMA engines are active */
-        __DSB();  // Ensure all previous memory writes complete
-        __DMB();  // Ensure memory access ordering
+        /* Cache is already clean from JPEG thread - no need to clean again here
+         * This was causing 3-4ms stall on first chunk due to MDMA contention.
+         * The JPEG encoder thread cleans the cache after encoding completes,
+         * so TX thread can send data immediately without stalling.
+         */
         
 #if 1
         if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {

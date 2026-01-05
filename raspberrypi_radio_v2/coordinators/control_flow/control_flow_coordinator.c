@@ -1,10 +1,11 @@
 #include "control_flow_coordinator.h"
-#include "../../utils/log.h"
-#include "../../utils/msg_queue.h"
-#include "../../utils/threading.h"
-#include "../../utils/task_queues.h"
-#include "../../utils/shared_buffers.h"
-#include "../../common/message/message.h"
+#include "log.h"
+#include "msg_queue.h"
+#include "threading.h"
+#include "task_queues.h"
+#include "message_router.h"
+#include "shared_buffers.h"
+#include "message.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -14,19 +15,6 @@
 typedef struct {
     pthread_t thread;
     bool running;
-    bool waiting_spi;
-    bool image_in_progress;
-
-    /* Task queue */
-    msg_queue_t task_queue;
-
-    /* Control frame buffer (16 bytes) */
-    MSG_T ctrl_rx;
-
-    /* Statistics */
-    uint32_t commands_received;
-    uint32_t commands_sent;
-    uint32_t errors;
 } control_flow_state_t;
 
 static control_flow_state_t control_flow_state = {0};
@@ -37,30 +25,80 @@ static bool ctrl_msg_valid(const MSG_T *msg) {
            msg->end_byte == MSG_END_BYTE;
 }
 
-static int control_flow_prepare(control_flow_state_t *state) {
-    memset(state, 0, sizeof(*state));
-
-    state->task_queue = g_control_flow_task_queue;
-    if (!state->task_queue) {
-        LOG_ERROR("Control flow: task queue not initialized");
-        return -1;
-    }
-
-    return 0;
-}
-
-static void request_16b_control(control_flow_state_t *state) {
-    MSG_T req = {0};
-    msg_init(&req);
-    req.msg_id = MSG_RADIO_CFC_SPI_RECV;
-    req.priority = PRIO_NORMAL;
-    req.val1_u32 = SHARED_BUF_CTRL;
-    req.p2 = SHARED_CTRL_SIZE;
+static void request_16b_control(void) {
+    MSG_T req = msg_create_internal(TASK_CONTROL_FLOW_COORD, TASK_SPI_CHANNEL, 
+                                     CMD_EXEC, PARAM_EXEC_RECV);
+    req.val1_u32 = SHARED_BUF_16B_MSGFRAME;  /* Use control buffer */
+    req.p2 = sizeof(MSG_T);  /* 16 bytes */
     msg_queue_put(g_spi_channel_task_queue, &req, req.priority, 100);
-    state->waiting_spi = true;
 }
 
-/* Control flow coordinator thread */
+/* Handle CMD_EXEC operations */
+static void handle_exec(MSG_T *msg) {
+    switch (msg->param) {
+        case PARAM_EXEC_RECV:
+            /* Handle 16B control frame received from SPI */
+            if (msg->ack > 0) {
+                /* Successfully received control MSG_T from STM32 into SHARED_BUF_16B_MSGFRAME */
+                uint8_t *ctrl_buf = shared_buf_get(SHARED_BUF_16B_MSGFRAME);
+                MSG_T *ctrl_msg = (MSG_T *)ctrl_buf;
+                
+                if (!ctrl_msg_valid(ctrl_msg)) {
+                    LOG_WARN("CFC: invalid 16B message, requesting next");
+                    request_16b_control();
+                    break;
+                }
+                
+                LOG_DEBUG("CFC: 16B control received %08X", ctrl_msg->msg_id);
+                
+                /* Forward content delivery to image flow coordinator */
+                if (ctrl_msg->type == TYPE_CONTENT_DELIVERY ||
+                    ctrl_msg->msg_id == MSG_WCEPCB_RADIO_EXEC_IMAGE_READY) {
+                    
+                    LOG_DEBUG("CFC: IMAGE_READY %d bytes, FRAME_PASS to IFC", ctrl_msg->val1_u32);
+                    
+                    /* Generate internal FRAME_PASS message for IFC */
+                    MSG_T frame_pass = msg_create_internal_ex(
+                        TASK_CONTROL_FLOW_COORD, 
+                        TASK_IMAGE_FLOW_COORD,
+                        CMD_EXEC, 
+                        PARAM_EXEC_FRAME_PASS,
+                        PRIO_NORMAL,
+                        TYPE_CONTENT_DELIVERY
+                    );
+                    frame_pass.val1_u32 = ctrl_msg->val1_u32;  /* Pass frame size */
+                    frame_pass.p2 = ctrl_msg->p2;  /* Pass any additional data */
+                    
+                    msg_queue_put(g_image_flow_task_queue, &frame_pass, PRIO_NORMAL, 100);
+                    /* Don't request next control - wait for IFC to ACK FRAME_PASS */
+                } else {
+                    /* Other control types - request next immediately */
+                    LOG_DEBUG("CFC: non-content msg, requesting next control");
+                    request_16b_control();
+                }
+            } else {
+                /* SPI receive failed */
+                LOG_ERROR("CFC: SPI receive failed, requesting next");
+                request_16b_control();
+            }
+            break;
+            
+        case PARAM_EXEC_FRAME_PASS:
+            /* Handle FRAME_PASS acknowledgment from IFC */
+            if (msg->ack > 0) {
+                LOG_DEBUG("CFC: FRAME_PASS ack, rx next control");
+                request_16b_control();
+            }
+            break;
+            
+        default:
+            LOG_WARN("unhandled exec param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
+}
+
+/* Control flow coordinator thread - simple message pump */
 void* control_flow_coordinator_thread(void *arg) {
     (void)arg;
     control_flow_state_t *state = &control_flow_state;
@@ -70,72 +108,44 @@ void* control_flow_coordinator_thread(void *arg) {
     while (state->running) {
         MSG_T msg = {0};
         uint8_t prio = 0;
-        int ret = msg_queue_get(state->task_queue, &msg, &prio, 100);
+        int ret = msg_queue_get(g_control_flow_task_queue, &msg, &prio, 500);
 
         if (ret < 0) {
             continue;
         }
 
-        /* Control messages from main */
-        if (msg.msg_id == MSG_RADIO_MAIN_CFC_INIT ||
-            msg.msg_id == MSG_RADIO_MAIN_CFC_START ||
-            msg.msg_id == MSG_RADIO_MAIN_CFC_STOP) {
-            msg.ack = 1;
-            msg_queue_t reply_q = get_task_queue_by_id(msg.src_task);
-            if (reply_q) {
-                msg_queue_put(reply_q, &msg, msg.priority, 100);
-            }
-            if (msg.msg_id == MSG_RADIO_MAIN_CFC_START && !state->waiting_spi) {
-                request_16b_control(state);
-            }
-            if (msg.msg_id == MSG_RADIO_MAIN_CFC_STOP) {
-                state->waiting_spi = false;
-                state->image_in_progress = false;
-            }
-            continue;
+        /* Process message based on cmd */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DEBUG("Control flow: INIT");
+                msg.ack = 1;
+                break;
+                
+            case CMD_START:
+                LOG_INFO("Control flow: START");
+                request_16b_control();
+                msg.ack = 1;
+                break;
+                
+            case CMD_STOP:
+                LOG_INFO("Control flow: STOP");
+                msg.ack = 1;
+                break;
+                
+            case CMD_EXEC:
+                handle_exec(&msg);
+                break;
+                
+            default:
+                LOG_WARN("Control flow: unhandled cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
+                break;
         }
-
-        /* Route based on source */
-        if (msg.msg_id == MSG_RADIO_CFC_SPI_RECV) {
-            if (msg.ack > 0 && state->waiting_spi) {
-                state->waiting_spi = false;
-                uint8_t *ctrl = shared_buf_get(SHARED_BUF_CTRL);
-                if (ctrl) {
-                    memcpy(&state->ctrl_rx, ctrl, sizeof(MSG_T));
-                }
-                LOG_INFO("Control flow: 16B message received");
-                print_msg_decoded(&state->ctrl_rx);
-                print_msg(&state->ctrl_rx);
-                if (!ctrl_msg_valid(&state->ctrl_rx)) {
-                    LOG_WARN("Control flow: invalid 16B message, re-arming");
-                    request_16b_control(state);
-                    continue;
-                }
-                /* Forward control to image flow if it's a content delivery */
-                if (state->ctrl_rx.type == TYPE_CONTENT_DELIVERY ||
-                    state->ctrl_rx.msg_id == MSG_WCEPCB_RADIO_EXEC_TRIGGER_JPEG_RX) {
-                    state->image_in_progress = true;
-                    msg_queue_put(g_image_flow_task_queue, &state->ctrl_rx, PRIO_NORMAL, 100);
-                    state->commands_received++;
-                } else {
-                    /* Not an image control, resume control RX */
-                    request_16b_control(state);
-                }
-            } else {
-                LOG_WARN("Control flow: SPI_RECV ack=%d unexpected", msg.ack);
-                print_msg_decoded(&msg);
-                print_msg(&msg);
-                state->waiting_spi = false;
-                request_16b_control(state);
-            }
-        } else if (msg.msg_id == MSG_RADIO_IFC_CFC_IMG_DONE) {
-            /* Image finished; re-open 16B control listening */
-            state->image_in_progress = false;
-            if (!state->waiting_spi) {
-                request_16b_control(state);
-            }
-        } else {
-            LOG_WARN("Control flow: unhandled msg cmd=0x%02X from task=0x%02X", msg.cmd, msg.src_task);
+        
+        /* Route response if needed */
+        /* Only route if CFC is NOT the originator (responses to CFC's requests stay here) */
+        if (msg.ack != 0 && msg.src_task != TASK_CONTROL_FLOW_COORD) {
+            route_message(&msg);
         }
     }
     
@@ -145,9 +155,6 @@ void* control_flow_coordinator_thread(void *arg) {
 
 /* API Implementation */
 static int control_flow_init(void) {
-    if (control_flow_prepare(&control_flow_state) != 0) {
-        return -1;
-    }
     LOG_INFO("Control flow coordinator initialized");
     return 0;
 }
@@ -155,12 +162,8 @@ static int control_flow_init(void) {
 static int control_flow_start(void) {
     control_flow_state_t *state = &control_flow_state;
 
-    if (control_flow_prepare(state) != 0) {
-        return -1;
-    }
+    memset(state, 0, sizeof(*state));
     state->running = true;
-    state->waiting_spi = false;
-    state->image_in_progress = false;
     
     if (thread_create(&state->thread, control_flow_coordinator_thread, NULL, "control_flow") != 0) {
         LOG_ERROR("Failed to create control flow thread");

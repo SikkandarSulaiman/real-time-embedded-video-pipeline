@@ -1,14 +1,14 @@
 #include "main.h"
-#include "coordinators/coordinators.h"
-#include "coordinators/control_flow/control_flow_coordinator.h"
-#include "coordinators/image_flow/image_flow_coordinator.h"
-#include "channels/spi_channel.h"
-#include "channels/tcp_channel.h"
-#include "utils/log.h"
-#include "utils/threading.h"
-#include "utils/task_queues.h"
-#include "utils/msg_queue.h"
-#include "common/message/message.h"
+#include "coordinators.h"
+#include "control_flow_coordinator.h"
+#include "image_flow_coordinator.h"
+#include "spi_channel.h"
+#include "tcp_channel.h"
+#include "log.h"
+#include "threading.h"
+#include "task_queues.h"
+#include "msg_queue.h"
+#include "message.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
@@ -22,11 +22,8 @@
 volatile bool g_app_running = true;
 volatile bool g_app_initialized = false;
 
-static void trigger_msg(msg_queue_t dst_queue, uint32_t msg_id) {
-    MSG_T msg = {0};
-    msg_init(&msg);
-    msg.priority = PRIO_NORMAL;
-    msg.msg_id = msg_id;
+static void trigger_msg(msg_queue_t dst_queue, uint8_t dest_task, uint8_t cmd, uint8_t param) {
+    MSG_T msg = msg_create_internal(TASK_MAIN, dest_task, cmd, param);
     msg_queue_put(dst_queue, &msg, msg.priority, 1000);
 }
 
@@ -102,8 +99,9 @@ int main(int argc, char **argv) {
     
     /* Kick off configuration via message queues (non-blocking) */
     /* Open channels so we can start streaming once ready */
-    trigger_msg(g_spi_channel_task_queue, MSG_RADIO_MAIN_SPI_OPEN);
-    trigger_msg(g_tcp_channel_task_queue, MSG_RADIO_MAIN_TCP_OPEN);
+    LOG_DEBUG("Main: triggering SPI open message");
+    trigger_msg(g_spi_channel_task_queue, TASK_SPI_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
+    trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
     
     sleep(1); /* brief pause for threads to execute action */
 
@@ -127,56 +125,59 @@ int main(int argc, char **argv) {
             continue;
         }
 
+        LOG_DEBUG("Main received message:");
+
         if (msg.ack == 0) {
             /* Should not see unacked msgs here */
+            LOG_WARN("Main: ignoring unacked message");
             continue;
         }
 
-        switch (msg.msg_id) {
-            case MSG_RADIO_MAIN_CFC_INIT:
+        /* Route by cmd/param instead of full msg_id */
+        if (msg.cmd == CMD_INIT) {
+            if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
                 if (msg.ack > 0) cfc_init_ack = true;
                 else {
                     LOG_ERROR("Control flow coordinator initialization failed");
                     g_app_running = false;
                 }
-                break;
-            case MSG_RADIO_MAIN_IFC_INIT:
+            } else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
                 if (msg.ack > 0) ifc_init_ack = true;
                 else {
                     LOG_ERROR("Image flow coordinator initialization failed");
                     g_app_running = false;
                 }
-                break;
-            case MSG_RADIO_MAIN_CFC_START:
+            }
+        } else if (msg.cmd == CMD_START) {
+            if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
                 if (msg.ack > 0) cfc_start_ack = true;
                 else {
                     LOG_ERROR("Control flow coordinator start failed");
                     g_app_running = false;
                 }
-                break;
-            case MSG_RADIO_MAIN_IFC_START:
+            } else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
                 if (msg.ack > 0) ifc_start_ack = true;
                 else {
                     LOG_ERROR("Image flow coordinator start failed");
                     g_app_running = false;
                 }
-                break;
-            case MSG_RADIO_MAIN_SPI_OPEN:
-                if (msg.ack > 0) spi_open_ack = true;
-                else {
-                    LOG_ERROR("SPI channel failed to open");
-                    g_app_running = false;
+            }
+        } else if (msg.cmd == CMD_EXEC) {
+            if (msg.param == PARAM_EXEC_OPEN) {
+                if (msg.dest_task == TASK_SPI_CHANNEL) {
+                    if (msg.ack > 0) spi_open_ack = true;
+                    else {
+                        LOG_ERROR("SPI channel failed to open");
+                        g_app_running = false;
+                    }
+                } else if (msg.dest_task == TASK_TCP_CHANNEL) {
+                    if (msg.ack > 0) tcp_open_ack = true;
+                    else {
+                        LOG_ERROR("TCP channel failed to open and connect. Retrying...");
+                        trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
+                    }
                 }
-                break;
-            case MSG_RADIO_MAIN_TCP_OPEN:
-                if (msg.ack > 0) tcp_open_ack = true;
-                else {
-                    LOG_ERROR("TCP channel failed to open and connect. Retrying...");
-                    trigger_msg(g_tcp_channel_task_queue, MSG_RADIO_MAIN_TCP_OPEN);
-                }
-                break;
-            default:
-                break;
+            }
         }
 
         if (spi_open_ack && tcp_open_ack && !cfc_thread_started && !ifc_thread_started) {
@@ -196,14 +197,14 @@ int main(int argc, char **argv) {
         }
 
         if (cfc_thread_started && ifc_thread_started && !init_msgs_sent) {
-            trigger_msg(g_control_flow_task_queue, MSG_RADIO_MAIN_CFC_INIT);
-            trigger_msg(g_image_flow_task_queue, MSG_RADIO_MAIN_IFC_INIT);
+            trigger_msg(g_control_flow_task_queue, TASK_CONTROL_FLOW_COORD, CMD_INIT, PARAM_NONE);
+            trigger_msg(g_image_flow_task_queue, TASK_IMAGE_FLOW_COORD, CMD_INIT, PARAM_NONE);
             init_msgs_sent = true;
         }
 
         if (init_msgs_sent && cfc_init_ack && ifc_init_ack && !start_msgs_sent) {
-            trigger_msg(g_control_flow_task_queue, MSG_RADIO_MAIN_CFC_START);
-            trigger_msg(g_image_flow_task_queue, MSG_RADIO_MAIN_IFC_START);
+            trigger_msg(g_control_flow_task_queue, TASK_CONTROL_FLOW_COORD, CMD_START, PARAM_NONE);
+            trigger_msg(g_image_flow_task_queue, TASK_IMAGE_FLOW_COORD, CMD_START, PARAM_NONE);
             start_msgs_sent = true;
         }
 
@@ -216,11 +217,11 @@ int main(int argc, char **argv) {
     
     LOG_INFO("Shutting down...");
     
-    trigger_msg(g_control_flow_task_queue, MSG_RADIO_MAIN_CFC_STOP);
-    trigger_msg(g_image_flow_task_queue, MSG_RADIO_MAIN_IFC_STOP);
+    trigger_msg(g_control_flow_task_queue, TASK_CONTROL_FLOW_COORD, CMD_STOP, PARAM_NONE);
+    trigger_msg(g_image_flow_task_queue, TASK_IMAGE_FLOW_COORD, CMD_STOP, PARAM_NONE);
     /* Close channels */
-    trigger_msg(g_spi_channel_task_queue, MSG_RADIO_MAIN_SPI_CLOSE);
-    trigger_msg(g_tcp_channel_task_queue, MSG_RADIO_MAIN_TCP_CLOSE);
+    trigger_msg(g_spi_channel_task_queue, TASK_SPI_CHANNEL, CMD_EXEC, PARAM_EXEC_CLOSE);
+    trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_CLOSE);
     image_flow_coordinator.stop();
     if (control_flow_coordinator.stop) control_flow_coordinator.stop();
     

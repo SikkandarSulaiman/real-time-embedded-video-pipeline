@@ -1,7 +1,7 @@
 #include "task_queues.h"
 #include "../utils/msg_queue.h"
 #include "../utils/log.h"
-#include "../common/message/message.h"
+#include "message.h"
 
 /* Global task message queues */
 msg_queue_t g_main_task_queue = NULL;

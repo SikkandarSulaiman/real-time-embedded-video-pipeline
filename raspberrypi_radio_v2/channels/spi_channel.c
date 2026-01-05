@@ -1,10 +1,10 @@
 #include "spi_channel.h"
-#include "../utils/log.h"
-#include "../utils/msg_queue.h"
-#include "../utils/task_queues.h"
-#include "../utils/message_router.h"
-#include "../utils/shared_buffers.h"
-#include "../common/message/message.h"
+#include "log.h"
+#include "msg_queue.h"
+#include "task_queues.h"
+#include "message_router.h"
+#include "shared_buffers.h"
+#include "message.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -232,6 +232,84 @@ int spi_channel_setup(const spi_config_t *config) {
 
 /* ===== Message Queue Worker Thread Implementation ===== */
 
+/* Handler for CMD_EXEC operations */
+static void handle_exec(MSG_T *msg) {
+    switch (msg->param) {
+        case PARAM_EXEC_OPEN:
+            LOG_DEBUG("SPI worker: OPEN command");
+            msg->ack = (spi_channel_open() == 0) ? 1 : -1;
+            break;
+            
+        case PARAM_EXEC_CLOSE:
+            LOG_DEBUG("SPI worker: CLOSE command");
+            msg->ack = (spi_channel_close() == 0) ? 1 : -1;
+            break;
+            
+        case PARAM_EXEC_SEND:
+            LOG_DEBUG("SPI worker: SEND command %d", msg->p2);
+            msg->ack = -1;
+            if (msg->p2 > 0) {
+                const uint8_t *buffer_addr;
+                if (msg->p2 <= 4) {
+                    /* Small data (≤4 bytes) stored in payload field */
+                    buffer_addr = (const uint8_t *)&msg->payload[0];
+                    LOG_DEBUG("SPI worker: sending %u bytes from inline payload", msg->p2);
+                } else {
+                    /* Large data uses shared buffer */
+                    buffer_addr = (const uint8_t *)shared_buf_get((uint8_t)msg->val1_u32);
+                    if (!buffer_addr) {
+                        LOG_ERROR("SPI worker: invalid send buffer id %u", msg->val1_u32);
+                        msg->ack = -1;
+                        break;
+                    }
+                    LOG_DEBUG("SPI worker: sending %u bytes from shared buffer %u", msg->p2, msg->val1_u32);
+                }
+                int rc = spi_channel_send(buffer_addr, msg->p2, 0);
+                msg->ack = (rc == 0) ? 1 : -1;
+            } else {
+                LOG_ERROR("SPI worker: invalid send payload");
+            }
+            break;
+            
+        case PARAM_EXEC_RECV:
+            LOG_DEBUG("SPI worker: RECV command %d", msg->p2);
+            msg->ack = -1;
+            {
+                uint32_t req_len = msg->p2;
+                uint32_t out_len = 0;
+                uint8_t *buffer_addr;
+                
+                if (req_len > 0) {
+                    if (req_len <= 4) {
+                        /* Small data (≤4 bytes) stored in payload field */
+                        buffer_addr = (uint8_t *)&msg->payload[0];
+                        LOG_DEBUG("SPI worker: receiving %u bytes into inline payload", req_len);
+                    } else {
+                        /* Large data uses shared buffer */
+                        buffer_addr = shared_buf_get((uint8_t)msg->val1_u32);
+                        if (!buffer_addr) {
+                            LOG_ERROR("SPI worker: invalid recv buffer id %u", msg->val1_u32);
+                            break;
+                        }
+                        LOG_DEBUG("SPI worker: receiving %u bytes into shared buffer %u", req_len, msg->val1_u32);
+                    }
+                    
+                    /* Control messages (16 bytes) use timeout, large data doesn't */
+                    bool allow_timeout = (req_len == sizeof(MSG_T));
+                    int rc = spi_channel_recv(buffer_addr, req_len, &out_len, 0, allow_timeout);
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    msg->p2 = (uint16_t)out_len;
+                }
+            }
+            break;
+            
+        default:
+            LOG_WARN("SPI worker: unknown EXEC param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
+}
+
 /* SPI worker thread - processes requests from message queue */
 static void* spi_channel_worker_thread(void *arg) {
     (void)arg;
@@ -250,63 +328,39 @@ static void* spi_channel_worker_thread(void *arg) {
             continue;
         }
 
-        /* Handle message based on cmd/param */
-        if (msg.cmd != CMD_EXECUTE) {
-            LOG_WARN("SPI worker: unsupported cmd 0x%02X", msg.cmd);
-            msg.ack = -1;
-        } else {
-            switch (msg.param) {
-            case PARAM_EXEC_OPEN:
-                LOG_DEBUG("SPI worker: OPEN command");
-                msg.ack = (spi_channel_open() == 0) ? 1 : -1;
+        /* Handle message based on command */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DEBUG("SPI worker: INIT");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_CLOSE:
-                LOG_DEBUG("SPI worker: CLOSE command");
-                msg.ack = (spi_channel_close() == 0) ? 1 : -1;
+                
+            case CMD_START:
+                LOG_DEBUG("SPI worker: START");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_SEND:
-                LOG_DEBUG("SPI worker: SEND command %d", msg.p2);
-                msg.ack = -1;
-                if (msg.p2 > 0) {
-                    const uint8_t *payload = (const uint8_t *)shared_buf_get((uint8_t)msg.val1_u32);
-                    if (payload) {
-                        int rc = spi_channel_send(payload, msg.p2, 0);
-                        msg.ack = (rc == 0) ? 1 : -1;
-                    } else {
-                        LOG_ERROR("SPI worker: invalid send buffer id %u", msg.val1_u32);
-                        msg.ack = -1;
-                    }
-                } else {
-                    LOG_ERROR("SPI worker: invalid send payload");
-                }
+                
+            case CMD_STOP:
+                LOG_DEBUG("SPI worker: STOP");
+                msg.ack = 1;
                 break;
-            case PARAM_EXEC_RECV:
-                LOG_DEBUG("SPI worker: RECV command %d", msg.p2);
-                msg.ack = -1;
-                {
-                    uint8_t *payload = shared_buf_get((uint8_t)msg.val1_u32);
-                    uint32_t req_len = msg.p2;
-                    uint32_t out_len = 0;
-                    if (payload && req_len > 0) {
-                        bool allow_timeout = !((msg.val1_u32 == SHARED_BUF_CTRL) &&
-                                               (msg.p2 == SHARED_CTRL_SIZE));
-                        int rc = spi_channel_recv(payload, req_len, &out_len, 0, allow_timeout);
-                        msg.ack = (rc == 0) ? 1 : -1;
-                        msg.p2 = (uint16_t)out_len;
-                    } else {
-                        LOG_ERROR("SPI worker: invalid recv buffer id %u", msg.val1_u32);
-                    }
-                }
+                
+            case CMD_EXEC:
+                /* Delegate to handler function */
+                handle_exec(&msg);
                 break;
+                
             default:
-                LOG_WARN("SPI worker: unknown param 0x%02X", msg.param);
-                msg.ack = -1;  /* ack = -1 (error) */
+                LOG_WARN("SPI worker: unsupported cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
                 break;
-            }
         }
         
         /* Route response back to sender */
-        route_message(&msg);
+        if (msg.ack != 0) {
+            LOG_DEBUG("SPI worker: routing response message %08X", msg.msg_id);
+            route_message(&msg);
+        }
     }
     
     LOG_INFO("SPI channel worker thread stopped");

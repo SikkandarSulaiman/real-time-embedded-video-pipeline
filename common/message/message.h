@@ -4,55 +4,100 @@
 #include "stdint.h"
 #include "stdbool.h"
 
-#define MSG_START_BYTE 0xAA
-#define MSG_END_BYTE   0x55
+#define MSG_START_BYTE                  0xAA
+#define MSG_END_BYTE                    0x55
 
 typedef enum MSG_PRIO {
-    MSG_PRIO_LOW = 10U,
-    MSG_PRIO_DEFAULT = 32U,
-    MSG_PRIO_NORMAL = 64U,
-    MSG_PRIO_ABOVE_NORMAL = 128U,
-    MSG_PRIO_HIGH = 164U,
-    MSG_PRIO_VERY_HIGH = 192U,
-    MSG_PRIO_CRITICAL = 254U,
-    MSG_PRIO_HIGHEST = 255U
+    PRIO_LOW =                          10U,
+    PRIO_DEFAULT =                      32U,
+    PRIO_NORMAL =                       64U,
+    PRIO_ABOVE_NORMAL =                 128U,
+    PRIO_HIGH =                         164U,
+    PRIO_VERY_HIGH =                    192U,
+    PRIO_CRITICAL =                     254U,
+    PRIO_HIGHEST =                      255U
 } MSG_PRIO_T;
 
-#define MSG_SRC_ID_NONE         0x00U
-#define MSG_SRC_ID_WCEPCB       0x01U
-#define MSG_SRC_ID_RADIO        0x02U
-#define MSG_SRC_ID_RECVR        0x03U
+#define SRC_DEV_NONE                    0x00U
+#define SRC_DEV_WCEPCB                  0x01U
+#define SRC_DEV_RADIO                   0x02U
+#define SRC_DEV_RECVR                   0x03U
 
-#define MSG_DEST_ID_NONE        0x0U
-#define MSG_DEST_ID_WCEPCB      (1 << 0)
-#define MSG_DEST_ID_RADIO       (1 << 1)
-#define MSG_DEST_ID_RECVR       (1 << 2)
+#define DEST_DEV_NONE                   0x0U
+#define DEST_DEV_WCEPCB                 (1 << 0)
+#define DEST_DEV_RADIO                  (1 << 1)
+#define DEST_DEV_RECVR                  (1 << 2)
 
-#define MSG_ORIGIN_INTERNAL       0x0U
-#define MSG_ORIGIN_EXTERNAL       0x1U
+#define SCOPE_PRIVATE                   0x0U
+#define SCOPE_SHARED                    0x1U
 
-#define MSG_TYPE_FRAME_CHUNK        0x0U
-#define MSG_TYPE_MEM_BLOCK          0x1U
-#define MSG_TYPE_COMMAND            0x2U
-#define MSG_TYPE_ERROR              0x3U
+#define ORIGIN_INTERNAL                 0x0U
+#define ORIGIN_EXTERNAL                 0x1U
 
-#define MSG_ACTION_CAPTURE_FRAME     0x01U
-#define MSG_ACTION_COMPRESS_JPEG     0x02U
-#define MSG_ACTION_TRANSMIT_FRAME    0x03U
-#define MSG_ACTION_START_JPEG_RX     0x04U
-#define MSG_ACTION_HANDSHAKE         0x05U
+/* Internal Task IDs in each devices */
+#define TASK_NONE                       0x00U
+#define TASK_MAIN                       0x01U
+#define TASK_IMAGE_FLOW_COORD           0x02U //IFC
+#define TASK_CONTROL_FLOW_COORD         0x03U //CFC
+#define TASK_SPI_CHANNEL                0x04U
+#define TASK_TCP_CHANNEL                0x05U
 
+#define CMD_NONE                        0x00U
+#define CMD_INIT                        0x01U
+#define CMD_START                       0x02U
+#define CMD_STOP                        0x03U
+#define CMD_EXEC                        0x04U
+#define CMD_GETCFG                      0x05U
+#define CMD_SETCFG                      0x06U
+#define CMD_UNSETCFG                    0x07U
+
+/* Generic Task actions/parameters - used for both internal and external */
+#define PARAM_NONE                      0x00U
+#define PARAM_CFG_RSSI                  0x01U
+#define PARAM_EXEC_IMAGE_READY          0x02U
+#define PARAM_EXEC_HANDSHAKE            0x03U
+#define PARAM_EXEC_FRAME_PASS           0x06U
+#define PARAM_EXEC_OPEN                 0x07U
+#define PARAM_EXEC_CLOSE                0x08U
+#define PARAM_EXEC_SEND                 0x09U
+#define PARAM_EXEC_RECV                 0x0AU
+#define PARAM_EXEC_DONE                 0x0BU
+
+#define TYPE_CONTROL_FLOW               0x0U
+#define TYPE_CONTENT_DELIVERY           0x1U
+#define TYPE_CONTENT_REQUEST            0x2U
+#define TYPE_ERROR                      0x3U
+
+#define MAKE_E_MSG_ID(src_dev, dest_dev, cmd_val, param_val) \
+    ( ((uint32_t)(src_dev) & 0x3U)        | \
+      (((uint32_t)(dest_dev) & 0xFU)   << 2)  | \
+      (((uint32_t)(SCOPE_SHARED))     << 6)  | \
+      (((uint32_t)(ORIGIN_INTERNAL))    << 7)  | \
+      (((uint32_t)(0) & 0xFU)  << 8)  | \
+      (((uint32_t)(0) & 0xFU) << 12) | \
+      (((uint32_t)(cmd_val) & 0xFFU)  << 16) | \
+      (((uint32_t)(param_val) & 0xFFU) << 24))
+
+#define MAKE_I_MSG_ID(device, src_task, dest_task, cmd_val, param_val) \
+    ( ((uint32_t)(device) & 0x3U)        | \
+      (((uint32_t)(device) & 0xFU)   << 2)  | \
+      (((uint32_t)(SCOPE_PRIVATE))     << 6)  | \
+      (((uint32_t)(ORIGIN_INTERNAL))    << 7)  | \
+      (((uint32_t)(src_task) & 0xFU)  << 8)  | \
+      (((uint32_t)(dest_task) & 0xFU) << 12) | \
+      (((uint32_t)(cmd_val) & 0xFFU)  << 16) | \
+      (((uint32_t)(param_val) & 0xFFU) << 24))
+
+/* External message IDs (cross-device protocol messages) */
 typedef enum {
-    MSG_WCEPCB_DCMI_CAPTURE = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_CAPTURE_FRAME), // 0x20
-    MSG_WCEPCB_JPEG_COMPRESS = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_COMPRESS_JPEG), // 0x22
-    MSG_WCEPCB_FRAME_SPI_TX = (MSG_ORIGIN_INTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_TRANSMIT_FRAME), // 0x23
-    MSG_JPEG_FRAME_READY_1 = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RADIO << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_FRAME_CHUNK << 5) | (MSG_ACTION_START_JPEG_RX), // 0xC84
-    MSG_JPEG_FRAME_READY_2 = (MSG_SRC_ID_RADIO << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_FRAME_CHUNK << 5) | (MSG_ACTION_START_JPEG_RX), // 0x1284
-    MSG_WCEPCB_RADIO_HANDSHAKE = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RADIO << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x4105
-    MSG_WCEPCB_RECVR_HANDSHAKE = (MSG_SRC_ID_WCEPCB << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x4305
-    MSG_RADIO_RECVR_HANDSHAKE = (MSG_SRC_ID_RADIO << 14) | (MSG_DEST_ID_RECVR << 10) | (MSG_ORIGIN_EXTERNAL << 7) | (MSG_TYPE_COMMAND << 5) | (MSG_ACTION_HANDSHAKE), // 0x2205
-    MSG_ID_MAX
+    MSG_RECVR_RADIO_GET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_GETCFG, PARAM_CFG_RSSI),
+    MSG_RECVR_RADIO_SET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_SETCFG, PARAM_CFG_RSSI),
+    MSG_RECVR_RADIO_UNSET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_UNSETCFG, PARAM_CFG_RSSI),
+    MSG_WCEPCB_RADIO_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
+    MSG_RADIO_RECVR_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_RECVR, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
 } MSG_ID_T;
+
+/* Internal messages are created dynamically using msg_create_internal() */
 
 
 #define DEFINE_MSG_PAYLOAD_WITH_1_U32_ARG(_NAME_, _ARG0_)  \
@@ -100,19 +145,21 @@ typedef struct MSG_PACKED {
     uint8_t priority;
     union
     {
-        uint16_t msg_id;
+        uint32_t msg_id;
         struct {
-            uint8_t src_id : 2;
-            uint8_t dest_id : 4;
-            uint8_t reserved : 2;
+            uint8_t src_dev : 2;
+            uint8_t dest_dev : 4;
+            uint8_t scope : 1;
             uint8_t origin: 1;
-            uint8_t type: 2;
-            uint8_t action : 5;
+            uint8_t src_task : 4;
+            uint8_t dest_task : 4;
+            uint8_t cmd : 8;
+            uint8_t param : 8;
         };
     };
     union
     {
-        /* 4-byte generic mappings for Word 1 */
+        /* 4-byte generic mappings for 4-byte payload */
         bool val1_bool;
         int8_t val1_s8;
         int16_t val1_s16;
@@ -121,25 +168,12 @@ typedef struct MSG_PACKED {
         uint16_t val1_u16;
         uint32_t val1_u32;
         float val1_f32;
-        void* val1_ptr;
-        /* 4-byte generic mappings for Word 2 */
-        bool val2_bool;
-        int8_t val2_s8;
-        int16_t val2_s16;
-        int32_t val2_s32;
-        uint8_t val2_u8;
-        uint16_t val2_u16;
-        uint32_t val2_u32;
-        float val2_f32;
-        void* val2_ptr;
         /* max payload field size */
-        uint8_t payload[8];
-        /* custom payloads */
-        DEFINE_MSG_PAYLOAD_WITH_1_U8PTR_1_U32_ARGS(buf, addr, size); /* Generic buffer address and size */
-        DEFINE_MSG_PAYLOAD_WITH_2_U8PTR_ARGS(bufs, input, ouput); /* for JPEG compress */
+        uint8_t payload[4];
     };
+    uint16_t p2; /* additional limited payload field */
     int8_t ack;
-    uint8_t ctx;
+    uint8_t type;
     uint8_t crc; /* reserved: for future use */
     uint8_t end_byte;
 } MSG_T, *MSG_PTR;
@@ -151,5 +185,13 @@ typedef struct MSG_PACKED {
 #undef MSG_PACKED
 
 void msg_init(MSG_PTR msg);
+void print_msg(MSG_PTR msg);
+void print_msg_decoded(MSG_PTR msg);
+
+/* Helper functions for dynamic internal message creation */
+MSG_T msg_create_internal(uint8_t src_task, uint8_t dest_task, uint8_t cmd, uint8_t param);
+MSG_T msg_create_internal_ex(uint8_t src_task, uint8_t dest_task, 
+                              uint8_t cmd, uint8_t param,
+                              uint8_t priority, uint8_t type);
 
 #endif // MESSAGE_H

@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "../channels/channel_api.h"
+#include "channel_api.h"
 
 /* Application command types for control flow */
 enum app_command_type {

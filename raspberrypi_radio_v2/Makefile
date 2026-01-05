@@ -1,8 +1,20 @@
 # Raspberry Pi Radio v2 - Makefile
 
 CC = gcc
-CFLAGS = -Wall -Wextra -O2 -pthread -I. -I./common/message
+CFLAGS = -Wall -Wextra -O2 -pthread \
+         -I. \
+         -I./utils \
+         -I./channels \
+         -I./coordinators \
+         -I./coordinators/control_flow \
+         -I./coordinators/image_flow \
+         -I./transport \
+         -I../common/message
 LDFLAGS = -pthread -lm -lwiringPi
+
+# Build directory
+BUILD_DIR = build
+OBJ_DIR = $(BUILD_DIR)/obj
 
 # Source files
 SOURCES = main.c \
@@ -18,10 +30,10 @@ SOURCES = main.c \
           channels/tcp_channel.c \
           coordinators/image_flow/image_flow_coordinator.c \
           coordinators/control_flow/control_flow_coordinator.c \
-          common/message/message.c
+          ../common/message/message.c
 
-# Object files
-OBJECTS = $(SOURCES:.c=.o)
+# Object files (in build directory)
+OBJECTS = $(addprefix $(OBJ_DIR)/, $(SOURCES:.c=.o))
 
 # Target executable
 TARGET = raspberrypi_radio_v2
@@ -29,7 +41,20 @@ ARMHF_CC = arm-linux-gnueabihf-gcc
 ARMHF_TARGET = raspberrypi_radio_v2_armhf
 
 # Default target
-all: $(TARGET)
+all: $(BUILD_DIR) $(OBJ_DIR) $(TARGET)
+
+# Create build directories
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+$(OBJ_DIR):
+	@mkdir -p $(OBJ_DIR)
+	@mkdir -p $(OBJ_DIR)/utils
+	@mkdir -p $(OBJ_DIR)/channels
+	@mkdir -p $(OBJ_DIR)/coordinators/control_flow
+	@mkdir -p $(OBJ_DIR)/coordinators/image_flow
+	@mkdir -p $(OBJ_DIR)/transport
+	@mkdir -p $(OBJ_DIR)/../common/message
 
 # Build 32-bit (armhf) binary
 armhf:
@@ -44,14 +69,15 @@ $(TARGET): $(OBJECTS)
 	@echo "Build complete!"
 
 # Compile
-%.o: %.c
+$(OBJ_DIR)/%.o: %.c
 	@echo "Compiling $<..."
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Clean
 clean:
 	@echo "Cleaning..."
-	rm -f $(OBJECTS) $(TARGET)
+	rm -rf $(BUILD_DIR) $(TARGET)
 	@echo "Clean complete!"
 
 # Install (optional - for deployment to Pi)

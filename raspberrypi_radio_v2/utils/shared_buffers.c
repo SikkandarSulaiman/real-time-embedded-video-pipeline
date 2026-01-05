@@ -6,7 +6,7 @@ static uint8_t g_img_buf[2][SHARED_IMG_SIZE];
 
 uint8_t *shared_buf_get(uint8_t id) {
     switch (id) {
-        case SHARED_BUF_CTRL:
+        case SHARED_BUF_16B_MSGFRAME:
             return g_ctrl_buf;
         case SHARED_BUF_HDR:
             return g_hdr_buf;

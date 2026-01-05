@@ -31,9 +31,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
         bytes_in_period = 0
         throughput = 0.0
         while True:
-            data = client_socket.recv(3)
-            frame_size = int.from_bytes(data)
-            # frame_size = 96112
+            data = client_socket.recv(4)
+            frame_size = int.from_bytes(data, byteorder='little')
             print(f'Receiving frame size {frame_size}')
             rx_start_time = time.time()
             data = b''
