@@ -17,7 +17,7 @@
 /* Frame size limits */
 #define MAX_JPEG_FRAME_SIZE (256 * 1024)
 #define MIN_JPEG_FRAME_SIZE (1024)
-#define CHUNK_SIZE          (4 * 1024)
+#define CHUNK_SIZE          (4 * 1024)  /* Double buffer size for receiving */
 
 /* Pipeline state - simplified */
 typedef struct {
@@ -60,10 +60,10 @@ static void pipeline_reset(pipeline_t *p) {
 }
 
 static void request_chunk(pipeline_t *p, uint32_t size) {
-    MSG_T req = msg_create_internal(TASK_IMAGE_FLOW_COORD, TASK_SPI_CHANNEL,
-                                     CMD_EXEC, PARAM_EXEC_RECV);
-    req.val1_u32 = (p->rx_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
-    req.p2 = size;
+    MSG_T req = msg_create_internal(TASK_IMAGE_FLOW_COORD, TASK_SPI_CHANNEL, CMD_EXEC, PARAM_EXEC_RECV);
+    req.shared_buf.index = (p->rx_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
+    req.shared_buf.size = size;
+    req.p2 = (p->frame_size == p->bytes_remaining) ? 1 : 0;  /* First chunk if full frame remaining */
     msg_queue_put(g_spi_channel_task_queue, &req, req.priority, 100);
     p->rx_pending = true;
 }
@@ -99,6 +99,7 @@ static void drive_pipeline(pipeline_t *p) {
     }
     
     /* Request next chunk if RX is idle and data remains */
+    LOG_DEBUG("bytes remaining %u, pending=%d", p->bytes_remaining, p->rx_pending);
     if (!p->rx_pending && p->bytes_remaining > 0) {
         uint32_t chunk = (p->bytes_remaining > CHUNK_SIZE) ? CHUNK_SIZE : p->bytes_remaining;
         LOG_DEBUG("requesting %u bytes into buf %d", chunk, p->rx_buf);

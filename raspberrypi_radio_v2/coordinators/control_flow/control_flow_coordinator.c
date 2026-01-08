@@ -28,8 +28,9 @@ static bool ctrl_msg_valid(const MSG_T *msg) {
 static void request_16b_control(void) {
     MSG_T req = msg_create_internal(TASK_CONTROL_FLOW_COORD, TASK_SPI_CHANNEL, 
                                      CMD_EXEC, PARAM_EXEC_RECV);
-    req.val1_u32 = SHARED_BUF_16B_MSGFRAME;  /* Use control buffer */
-    req.p2 = sizeof(MSG_T);  /* 16 bytes */
+    req.shared_buf.index = SHARED_BUF_16B_MSGFRAME;
+    req.shared_buf.size = sizeof(MSG_T);
+    req.p2 = 1;  /* Indicate first chunk */
     msg_queue_put(g_spi_channel_task_queue, &req, req.priority, 100);
 }
 

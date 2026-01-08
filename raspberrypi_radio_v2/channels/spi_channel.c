@@ -63,21 +63,17 @@ static uint64_t monotonic_us(void) {
 }
 
 /* Wait for STM32 slave to assert ready signal */
-static int spi_wait_for_slave_ready(bool allow_timeout) {
-    uint32_t edge_detection_timeout = 1000000U;
+static int spi_wait_for_slave_ready(bool edge_wait) {
 
-    LOG_DEBUG("Starting slave wait");
+    LOG_DEBUG("Starting slave wait%s", edge_wait ? " with edge detect" : "");
     uint64_t start_us = monotonic_us();
     uint64_t elapsed_us = 0U;
     while (1) {
-        int pin_state = digitalRead(SPI_SIGNAL_PIN_WPI);
-        int pin_low = (pin_state == SPI_SIGNAL_LOW);
-        elapsed_us = monotonic_us() - start_us;
-        int edge_ok = (allow_timeout && (elapsed_us >= edge_detection_timeout)) ||
-                      spi_priv.edge_detected;
+        int pin_low = (digitalRead(SPI_SIGNAL_PIN_WPI) == SPI_SIGNAL_LOW);
+        int edge_ok = edge_wait ? spi_priv.edge_detected : 1;
 
         if (pin_low && edge_ok) break;
-
+        elapsed_us = monotonic_us() - start_us;
         usleep(1);
     }
     LOG_DEBUG("Slave RDY detected after %llu us", (unsigned long long)elapsed_us);
@@ -159,11 +155,6 @@ static int spi_channel_send(const uint8_t *data, uint32_t len, uint32_t timeout_
     
     if (!data || len == 0) return -1;
     
-    /* Wait for slave ready */
-    if (spi_wait_for_slave_ready(true) < 0) {
-        return -1;
-    }
-    
     /* Prepare SPI transfer */
     uint8_t *tx_buf = (uint8_t *)data;
     uint8_t *rx_buf = spi_placehold_buffer;
@@ -184,14 +175,14 @@ static int spi_channel_send(const uint8_t *data, uint32_t len, uint32_t timeout_
     return 0;
 }
 
-static int spi_channel_recv(uint8_t *data, uint32_t max_len, uint32_t *out_len, uint32_t timeout_ms, bool allow_timeout) {
+static int spi_channel_recv(uint8_t *data, uint32_t max_len, uint32_t *out_len, uint32_t timeout_ms, bool first_chunk) {
     (void)timeout_ms;
     spi_channel_priv_t *priv = &spi_priv;
     
     if (!data || !out_len || max_len == 0) return -1;
     
     /* Wait for slave ready */
-    if (spi_wait_for_slave_ready(allow_timeout) < 0) {
+    if (spi_wait_for_slave_ready(first_chunk) < 0) {
         return -1;
     }
     
@@ -272,13 +263,14 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_RECV:
-            LOG_DEBUG("SPI worker: RECV command %d", msg->p2);
+            LOG_DEBUG("SPI worker: RECV command %d", msg->shared_buf.size);
             msg->ack = -1;
             {
-                uint32_t req_len = msg->p2;
+                uint32_t req_len = msg->shared_buf.size;
                 uint32_t out_len = 0;
                 uint8_t *buffer_addr;
-                
+                bool first_chunk = (msg->p2 == 1);
+
                 if (req_len > 0) {
                     if (req_len <= 4) {
                         /* Small data (≤4 bytes) stored in payload field */
@@ -286,17 +278,15 @@ static void handle_exec(MSG_T *msg) {
                         LOG_DEBUG("SPI worker: receiving %u bytes into inline payload", req_len);
                     } else {
                         /* Large data uses shared buffer */
-                        buffer_addr = shared_buf_get((uint8_t)msg->val1_u32);
+                        buffer_addr = shared_buf_get((uint8_t)msg->shared_buf.index);
                         if (!buffer_addr) {
-                            LOG_ERROR("SPI worker: invalid recv buffer id %u", msg->val1_u32);
+                            LOG_ERROR("SPI worker: invalid recv buffer id %u", msg->shared_buf.index);
                             break;
                         }
-                        LOG_DEBUG("SPI worker: receiving %u bytes into shared buffer %u", req_len, msg->val1_u32);
+                        LOG_DEBUG("SPI worker: receiving %u bytes into shared buffer %u", req_len, msg->shared_buf.index);
                     }
-                    
-                    /* Control messages (16 bytes) use timeout, large data doesn't */
-                    bool allow_timeout = (req_len == sizeof(MSG_T));
-                    int rc = spi_channel_recv(buffer_addr, req_len, &out_len, 0, allow_timeout);
+
+                    int rc = spi_channel_recv(buffer_addr, req_len, &out_len, 0, first_chunk);
                     msg->ack = (rc == 0) ? 1 : -1;
                     msg->p2 = (uint16_t)out_len;
                 }

@@ -49,7 +49,6 @@ static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const
 static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData, uint32_t Size)
 {
     HAL_StatusTypeDef ret = HAL_OK;
-    uint32_t offset = 0U, chunk_size = (4*1024U);
     
 #ifndef USE_CONTROL_FRAME_TX
     uint8_t frame_size[3] = {0};
@@ -61,7 +60,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     msg_init(&msg);
     msg.msg_id = MSG_WCEPCB_RADIO_EXEC_IMAGE_READY;
     msg.type = TYPE_NOTIFY_MESSAGE;
-    msg.val1_u32 = Size;
+    msg.val1_u32 = Size; 
 #endif
 
     delay_us(SPI_CHUNK_WAIT_TIME_US);
@@ -81,18 +80,11 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     uprintf("\r\n");
 #endif
 
-    while (offset < Size)
-    {
-        if ((Size - offset) < chunk_size)
-        {
-            chunk_size = Size - offset;
-        }
-        delay_us(SPI_CHUNK_WAIT_TIME_US);
-        SPI_SIGNAL_PIN_LOW();
-        ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, chunk_size, HAL_MAX_DELAY);
-        SPI_SIGNAL_PIN_HIGH();
-        offset += chunk_size;
-    } 
+    /* Transmit entire frame continuously without chunking */
+    delay_us(SPI_CHUNK_WAIT_TIME_US);
+    SPI_SIGNAL_PIN_LOW();
+    ret = HAL_SPI_Transmit_Wrapper(hspi, pData, Size, HAL_MAX_DELAY);
+    SPI_SIGNAL_PIN_HIGH();
     
     return ret;
 }
