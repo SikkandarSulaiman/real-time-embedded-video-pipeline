@@ -41,6 +41,10 @@ typedef enum MSG_PRIO {
 #define TASK_CONTROL_FLOW_COORD         0x03U //CFC
 #define TASK_SPI_CHANNEL                0x04U
 #define TASK_TCP_CHANNEL                0x05U
+#define TASK_UDP_CHANNEL                0x06U
+#define TASK_BLE_CHANNEL                0x07U
+#define TASK_DCMI_CAPTURE               0x08U
+#define TASK_JPEG_CONVERT               0x09U
 
 #define CMD_NONE                        0x00U
 #define CMD_INIT                        0x01U
@@ -56,6 +60,8 @@ typedef enum MSG_PRIO {
 #define PARAM_CFG_RSSI                  0x01U
 #define PARAM_EXEC_IMAGE_READY          0x02U
 #define PARAM_EXEC_HANDSHAKE            0x03U
+#define PARAM_EXEC_DCMI_CAPTURE         0x04U
+#define PARAM_EXEC_JPEG_COMPRESS        0x05U
 #define PARAM_EXEC_FRAME_PASS           0x06U
 #define PARAM_EXEC_OPEN                 0x07U
 #define PARAM_EXEC_CLOSE                0x08U
@@ -66,7 +72,8 @@ typedef enum MSG_PRIO {
 #define TYPE_CONTROL_FLOW               0x0U
 #define TYPE_CONTENT_DELIVERY           0x1U
 #define TYPE_CONTENT_REQUEST            0x2U
-#define TYPE_ERROR                      0x3U
+#define TYPE_NOTIFY_MESSAGE             0x3U
+#define TYPE_ERROR                      0x4U
 
 #define MAKE_E_MSG_ID(src_dev, dest_dev, cmd_val, param_val) \
     ( ((uint32_t)(src_dev) & 0x3U)        | \
@@ -106,18 +113,19 @@ struct  \
     uint32_t    _ARG0_;   \
 }_NAME_
 
-#define DEFINE_MSG_PAYLOAD_WITH_2_U8PTR_ARGS(_NAME_, _ARG0_, _ARG1_)  \
+#define DEFINE_MSG_PAYLOAD_WITH_1_U8_1_U24_ARGS(_NAME_, _ARG0_, _ARG1_)  \
 struct  \
 {   \
-    uint8_t     *_ARG0_;   \
-    uint8_t     *_ARG1_;   \
+    uint32_t    _ARG0_ : 8;   \
+    uint32_t    _ARG1_ : 24;   \
 }_NAME_
 
-#define DEFINE_MSG_PAYLOAD_WITH_1_U8PTR_1_U32_ARGS(_NAME_, _ARG0_, _ARG1_)  \
+#define DEFINE_MSG_PAYLOAD_WITH_2_U8_1_U16_ARGS(_NAME_, _ARG0_, _ARG1_, _ARG2_)  \
 struct  \
 {   \
-    uint8_t     *_ARG0_;   \
-    uint32_t    _ARG1_;   \
+    uint8_t    _ARG0_;   \
+    uint8_t    _ARG1_;   \
+    uint16_t   _ARG2_;   \
 }_NAME_
 
 #if defined(_MSC_VER)
@@ -170,6 +178,9 @@ typedef struct MSG_PACKED {
         float val1_f32;
         /* max payload field size */
         uint8_t payload[4];
+        /* custom payload fields */
+        DEFINE_MSG_PAYLOAD_WITH_1_U8_1_U24_ARGS(shared_buf, index, size);
+        DEFINE_MSG_PAYLOAD_WITH_2_U8_1_U16_ARGS(shared_bufs, in, out, _reserved1_);
     };
     uint16_t p2; /* additional limited payload field */
     int8_t ack;

@@ -25,7 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "master_thread.h"
+#include "image_flow_coordinator.h"
 #include "message.h"
 /* USER CODE END Includes */
 
@@ -47,17 +47,10 @@ typedef StaticTask_t osStaticThreadDef_t;
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
-osThreadId_t masterThreadHandle;
-const osThreadAttr_t masterThread_attributes = {
-  .name = "masterThread",
+osThreadId_t ifcThreadHandle;
+const osThreadAttr_t ifcThread_attributes = {
+  .name = "ifcThread",
   .stack_size = 1024 * 4,
-  .priority = (osPriority_t) osPriorityHigh,
-};
-
-osThreadId_t masterMsgPumpHandle;
-const osThreadAttr_t masterMsgPump_attributes = {
-  .name = "masterMsgPump",
-  .stack_size = 1024 * 2,
   .priority = (osPriority_t) osPriorityHigh,
 };
 
@@ -79,7 +72,7 @@ osThreadId_t frameTxThreadHandle;
 const osThreadAttr_t frameTxThread_attributes = {
   .name = "frameTxThread",
   .stack_size = 1024 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
+  .priority = (osPriority_t) osPriorityAboveNormal1,
 };
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
@@ -112,15 +105,15 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-  master_event_flags = osEventFlagsNew(NULL);
-  osMessageQueueAttr_t msg_queue_attr = {.name = "master_msg_queue"};
-  master_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
+  ifc_event_flags = osEventFlagsNew(NULL);
+  osMessageQueueAttr_t msg_queue_attr = {.name = "ifc_msg_queue"};
+  ifc_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "capture_msg_queue";
   capture_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "jpeg_msg_queue";
   jpeg_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
-  msg_queue_attr.name = "tx_msg_queue";
-  tx_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "spi_channel_queue";
+  spi_channel_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -144,13 +137,9 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  masterThreadHandle = osThreadNew(MasterThread, NULL, &masterThread_attributes);
-  if (masterThreadHandle == NULL) {
-      // uprintf("Failed to create MasterThread\r\n");
-  }
-  masterMsgPumpHandle = osThreadNew(MasterMsgPumpThread, NULL, &masterMsgPump_attributes);
-  if (masterMsgPumpHandle == NULL) {
-      // uprintf("Failed to create MasterMsgPumpThread\r\n");
+  ifcThreadHandle = osThreadNew(ImageFlowCoordinator, NULL, &ifcThread_attributes);
+  if (ifcThreadHandle == NULL) {
+      // uprintf("Failed to create ImageFlowCoordinator\r\n");
   }
 
   captureThreadHandle = osThreadNew(CaptureThread, NULL, &captureThread_attributes);
@@ -163,7 +152,7 @@ void MX_FREERTOS_Init(void) {
       // uprintf("Failed to create JpegThread\r\n");
   }
 
-  frameTxThreadHandle = osThreadNew(TxThread, NULL, &frameTxThread_attributes);
+  frameTxThreadHandle = osThreadNew(SpiChannelThread, NULL, &frameTxThread_attributes);
   if (frameTxThreadHandle == NULL) {
       // uprintf("Failed to create TxThread\r\n");
   }

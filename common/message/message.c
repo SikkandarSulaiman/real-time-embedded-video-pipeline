@@ -2,6 +2,7 @@
 #include "stddef.h"
 #include "stdio.h"
 #include "string.h"
+#include "inttypes.h"
 
 void msg_init(MSG_PTR msg)
 {
@@ -67,6 +68,8 @@ static void msg_dest_mask_to_str(uint8_t mask, char *buf, size_t len) {
 
 static const char* msg_task_name(uint8_t task) {
     switch (task) {
+        case TASK_NONE:
+            return "NONE";
         case TASK_MAIN:
             return "MAIN";
         case TASK_IMAGE_FLOW_COORD:
@@ -74,9 +77,17 @@ static const char* msg_task_name(uint8_t task) {
         case TASK_CONTROL_FLOW_COORD:
             return "CFC";
         case TASK_SPI_CHANNEL:
-            return "SPI";
+            return "SPI_CH";
         case TASK_TCP_CHANNEL:
-            return "TCP";
+            return "TCP_CH";
+        case TASK_UDP_CHANNEL:
+            return "UDP_CH";
+        case TASK_BLE_CHANNEL:
+            return "BLE_CH";
+        case TASK_DCMI_CAPTURE:
+            return "DCMI";
+        case TASK_JPEG_CONVERT:
+            return "JPEG";
         default:
             return "UNKNOWN";
     }
@@ -105,26 +116,30 @@ static const char* msg_cmd_name(uint8_t cmd) {
 
 static const char* msg_param_name(uint8_t param) {
     switch (param) {
-        case PARAM_EXEC_OPEN:
-            return "EXEC_OPEN";
-        case PARAM_EXEC_CLOSE:
-            return "EXEC_CLOSE";
-        case PARAM_EXEC_SEND:
-            return "EXEC_SEND";
-        case PARAM_EXEC_RECV:
-            return "EXEC_RECV";
-        case PARAM_EXEC_DONE:
-            return "EXEC_DONE";
-        case PARAM_EXEC_IMAGE_READY:
-            return "IMAGE_READY";
-        case PARAM_EXEC_FRAME_PASS:
-            return "FRAME_PASS";
-        case PARAM_EXEC_HANDSHAKE:
-            return "HANDSHAKE";
-        case PARAM_CFG_RSSI:
-            return "CFG_RSSI";
         case PARAM_NONE:
             return "NONE";
+        case PARAM_CFG_RSSI:
+            return "CFG_RSSI";
+        case PARAM_EXEC_IMAGE_READY:
+            return "IMAGE_READY";
+        case PARAM_EXEC_HANDSHAKE:
+            return "HANDSHAKE";
+        case PARAM_EXEC_DCMI_CAPTURE:
+            return "DCMI_CAPTURE";
+        case PARAM_EXEC_JPEG_COMPRESS:
+            return "JPEG_COMPRESS";
+        case PARAM_EXEC_FRAME_PASS:
+            return "FRAME_PASS";
+        case PARAM_EXEC_OPEN:
+            return "OPEN";
+        case PARAM_EXEC_CLOSE:
+            return "CLOSE";
+        case PARAM_EXEC_SEND:
+            return "SEND";
+        case PARAM_EXEC_RECV:
+            return "RECV";
+        case PARAM_EXEC_DONE:
+            return "DONE";
         default:
             return "UNKNOWN";
     }
@@ -169,9 +184,9 @@ void print_msg_decoded(MSG_PTR msg)
     char dest_buf[32];
     msg_dest_mask_to_str(msg->dest_dev, dest_buf, sizeof(dest_buf));
 
-    printf("MSG_T { id=0x%08X src_dev=%s(%u) dest_dev=%s(0x%X) scope=%s origin=%s "
+    printf("MSG_T { id=0x%08"PRIX32" src_dev=%s(%u) dest_dev=%s(0x%X) scope=%s origin=%s "
            "src_task=%s(%u) dest_task=%s(%u) cmd=%s(0x%02X) param=%s(0x%02X) "
-           "type=%s(%u) prio=%u ack=%d val1=0x%08X p2=%u start=0x%02X end=0x%02X }\n",
+           "type=%s(%u) prio=%u ack=%d val1=0x%08"PRIX32" p2=%u start=0x%02X end=0x%02X }\n",
            msg->msg_id,
            msg_dev_name(msg->src_dev), msg->src_dev,
            dest_buf, msg->dest_dev,

@@ -90,9 +90,9 @@ app/utils/utils.c \
 app/utils/serial_log.c \
 app/cam/cam_hal.c \
 app/cam/capture_thread.c \
-app/cam/jpeg_thread.c \
-app/comm/tx_thread.c \
-app/master_thread.c \
+app/jpeg/jpeg_thread.c \
+app/channels/spi_channel.c \
+app/coordinators/image_flow/image_flow_coordinator.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
 Core/Src/gpio.c \
@@ -105,7 +105,7 @@ Core/Src/jpeg.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_jpeg.c \
 Utilities/JPEG/jpeg_utils.c \
 Core/Src/mdma.c \
-app/cam/jpeg_encoder.c \
+app/jpeg/jpeg_encoder.c \
 app/cam/DARELAB_YUV422.c \
 ../common/message/message.c \
 app/utils/cache_utils.c
@@ -185,7 +185,9 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include \
 -Iapp \
 -Iapp/cam \
--Iapp/comm \
+-Iapp/channels \
+-Iapp/coordinators/image_flow \
+-Iapp/jpeg \
 -Iapp/utils \
 -I../common/message \
 -IUtilities/JPEG

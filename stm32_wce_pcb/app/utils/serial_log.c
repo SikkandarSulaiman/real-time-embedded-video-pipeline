@@ -14,7 +14,6 @@ static uint8_t USB_TX(uint8_t* Buf, uint16_t Len);
 #endif
 
 #ifdef UPRINT_ENABLED
-static uint8_t out_buf[256] = {0};
 
 uint16_t fill_out_buffer_newline(char *out_str, ...)
 {

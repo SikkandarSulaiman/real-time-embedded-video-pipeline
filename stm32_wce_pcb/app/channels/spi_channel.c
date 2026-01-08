@@ -1,4 +1,4 @@
-#include "master_thread.h"
+#include "image_flow_coordinator.h"
 #include "serial_log.h"
 #include "cam_hal.h"
 #include "utils.h"
@@ -49,18 +49,19 @@ static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const
 static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData, uint32_t Size)
 {
     HAL_StatusTypeDef ret = HAL_OK;
-    uint8_t frame_size[3] = {0};
     uint32_t offset = 0U, chunk_size = (4*1024U);
-    uint8_t msg[16] = {0xAA, 0x40, 0x09, 0x00, 0x04, 0x02, 0x00, 0x4C, 0x00, 0x00, 0x00, 0x10, 0x00, 0x01, 0x00, 0x55};
-
+    
 #ifndef USE_CONTROL_FRAME_TX
+    uint8_t frame_size[3] = {0};
     frame_size[0] = (Size >> 16) & 0xFF;
     frame_size[1] = (Size >> 8) & 0xFF;
     frame_size[2] = Size & 0xFF;
 #else
-    msg[8] = (Size >> 16) & 0xFF;
-    msg[7] = (Size >> 8) & 0xFF;
-    msg[6] = Size & 0xFF;
+    MSG_T msg;
+    msg_init(&msg);
+    msg.msg_id = MSG_WCEPCB_RADIO_EXEC_IMAGE_READY;
+    msg.type = TYPE_NOTIFY_MESSAGE;
+    msg.val1_u32 = Size;
 #endif
 
     delay_us(SPI_CHUNK_WAIT_TIME_US);
@@ -68,7 +69,7 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
 #ifndef USE_CONTROL_FRAME_TX
     ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
 #else
-    ret = HAL_SPI_Transmit(hspi, msg, 16, HAL_MAX_DELAY);
+    ret = HAL_SPI_Transmit(hspi, (uint8_t*)&msg, sizeof(MSG_T), HAL_MAX_DELAY);
 #endif
     SPI_SIGNAL_PIN_HIGH();
 
@@ -103,7 +104,7 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
     }
 }
 
-void TxThread(void *argument)
+void SpiChannelThread(void *argument)
 {
     uint32_t start_time = 0;
     uint32_t tx_size = 0;
@@ -114,39 +115,41 @@ void TxThread(void *argument)
 
     while (1) {
         MSG_T msg;
-        if (osMessageQueueGet(tx_msg_queue, &msg, NULL, osWaitForever) != osOK) {
+        if (osMessageQueueGet(spi_channel_queue, &msg, NULL, osWaitForever) != osOK) {
             continue;
         }
         start_time = HAL_GetTick();
 
-        tx_buffer = msg.buf.addr;
-        tx_size = msg.buf.size;
+        uint8_t buf_idx = msg.shared_buf.index;
+        if (buf_idx >= JPEG_BUFFER_COUNT) {
+            uprintf("%s:%d, TX: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
+            msg.ack = -1;
+            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+            continue;
+        }
+
+        tx_buffer = jpeg_buffer[buf_idx];
+        tx_size = msg.shared_buf.size;
 
         if (tx_buffer == NULL) {
             uprintf("%s:%d, TX: Invalid buffer address\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
             continue;
         }
         
         if (tx_size == 0 || tx_size > JPEG_BUFFER_SIZE) {
             uprintf("%s:%d, TX: Invalid buffer size %d skipping\r\n", __FILE__, __LINE__, tx_size);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
             continue;
         }
-
-        /* Cache is already clean from JPEG thread - no need to clean again here
-         * This was causing 3-4ms stall on first chunk due to MDMA contention.
-         * The JPEG encoder thread cleans the cache after encoding completes,
-         * so TX thread can send data immediately without stalling.
-         */
         
 #if 1
         if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {
             uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
             continue;
         }
 #else
@@ -154,6 +157,6 @@ void TxThread(void *argument)
 #endif
 
         uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
-        osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+        osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
     }
 }

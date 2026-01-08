@@ -1,4 +1,4 @@
-#include "master_thread.h"
+#include "image_flow_coordinator.h"
 #include "serial_log.h"
 #include "cam_hal.h"
 #include "message.h"
@@ -20,11 +20,19 @@ void CaptureThread(void *argument)
         }
         start_time = HAL_GetTick();
 
-        capture_buf = msg.buf.addr;
+        uint8_t buf_idx = msg.shared_buf.index;
+        if (buf_idx >= FRAME_BUFFER_COUNT) {
+            uprintf("%s:%d, Capture: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
+            msg.ack = -1;
+            osMessageQueuePut(ifc_msg_queue, &msg, msg.priority, osWaitForever);
+            continue;
+        }
+
+        capture_buf = framebuffer[buf_idx];
         if (capture_buf == NULL) {
             uprintf("%s:%d, Capture: NULL buffer\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            osMessageQueuePut(ifc_msg_queue, &msg, msg.priority, osWaitForever);
             continue;
         }
 
@@ -41,11 +49,11 @@ void CaptureThread(void *argument)
         } else {
             uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+            osMessageQueuePut(ifc_msg_queue, &msg, msg.priority, osWaitForever);
             continue;
         }
 
         uprintf("   [CAPTURE] %lums\r\n", HAL_GetTick() - start_time);
-        osMessageQueuePut(master_msg_queue, &msg, 0, osWaitForever);
+        osMessageQueuePut(ifc_msg_queue, &msg, msg.priority, osWaitForever);
     }
 }
