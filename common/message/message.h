@@ -58,16 +58,17 @@ typedef enum MSG_PRIO {
 /* Generic Task actions/parameters - used for both internal and external */
 #define PARAM_NONE                      0x00U
 #define PARAM_CFG_RSSI                  0x01U
-#define PARAM_EXEC_IMAGE_READY          0x02U
-#define PARAM_EXEC_HANDSHAKE            0x03U
-#define PARAM_EXEC_DCMI_CAPTURE         0x04U
-#define PARAM_EXEC_JPEG_COMPRESS        0x05U
-#define PARAM_EXEC_FRAME_PASS           0x06U
-#define PARAM_EXEC_OPEN                 0x07U
-#define PARAM_EXEC_CLOSE                0x08U
-#define PARAM_EXEC_SEND                 0x09U
+#define PARAM_CFG_UPTIME                0x02U
+#define PARAM_EXEC_IMAGE_READY          0x03U
+#define PARAM_EXEC_HANDSHAKE            0x04U
+#define PARAM_EXEC_DCMI_CAPTURE         0x05U
+#define PARAM_EXEC_JPEG_COMPRESS        0x06U
+#define PARAM_EXEC_FRAME_PASS           0x07U
+#define PARAM_EXEC_OPEN                 0x08U
+#define PARAM_EXEC_CLOSE                0x09U
+#define PARAM_EXEC_SEND                 0x10U
 #define PARAM_EXEC_RECV                 0x0AU
-#define PARAM_EXEC_DONE                 0x0BU
+#define PARAM_EXEC_EXPECT_RECV          0x0BU
 
 #define TYPE_CONTROL_FLOW               0x0U
 #define TYPE_CONTENT_DELIVERY           0x1U
@@ -100,6 +101,9 @@ typedef enum {
     MSG_RECVR_RADIO_GET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_GETCFG, PARAM_CFG_RSSI),
     MSG_RECVR_RADIO_SET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_SETCFG, PARAM_CFG_RSSI),
     MSG_RECVR_RADIO_UNSET_RSSI = MAKE_E_MSG_ID(SRC_DEV_RECVR, DEST_DEV_RADIO, CMD_UNSETCFG, PARAM_CFG_RSSI),
+    MSG_RADIO_WCEPCB_GET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_GETCFG, PARAM_CFG_UPTIME),
+    MSG_RADIO_WCEPCB_SET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_SETCFG, PARAM_CFG_UPTIME),
+    MSG_RADIO_WCEPCB_UNSET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_UNSETCFG, PARAM_CFG_UPTIME),
     MSG_WCEPCB_RADIO_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
     MSG_RADIO_RECVR_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_RECVR, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
 } MSG_ID_T;
@@ -126,6 +130,15 @@ struct  \
     uint8_t    _ARG0_;   \
     uint8_t    _ARG1_;   \
     uint16_t   _ARG2_;   \
+}_NAME_
+
+#define DEFINE_MSG_PAYLOAD_WITH_4_U8_ARGS(_NAME_, _ARG0_, _ARG1_, _ARG2_, _ARG3_)  \
+struct  \
+{   \
+    uint8_t    _ARG0_;   \
+    uint8_t    _ARG1_;   \
+    uint8_t    _ARG2_;   \
+    uint8_t    _ARG3_;   \
 }_NAME_
 
 #if defined(_MSC_VER)

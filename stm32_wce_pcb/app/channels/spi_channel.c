@@ -4,17 +4,28 @@
 #include "utils.h"
 #include "message.h"
 #include "cache_utils.h"
+#include "shared_buffers.h"
+#include "message_router.h"
+#include <string.h>
+#include "spi.h"
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE             1
 #define SPI_TX_COMPLETE_FLAG    0x01U
 #define SPI_CHUNK_WAIT_TIME_US  20U
-
+#define GATE_SPI_TX             0
 #define USE_CONTROL_FRAME_TX
 
-extern SPI_HandleTypeDef hspi2;
-
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
+osMessageQueueId_t spi_channel_queue = NULL;
+
+/* RX expectation configuration */
+typedef struct {
+    uint8_t requested_task;         /* Where to route received data */
+    uint32_t payload_field;         /* payload field snapshot */
+} rx_config_t;
+
+static rx_config_t rx_config = {0};
 
 static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
@@ -96,12 +107,123 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
     }
 }
 
+/* GPIO EXTI Callback - called from HAL_GPIO_EXTI_IRQHandler */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    /* PD13 - Radio RX Ready signal */
+    if (GPIO_Pin == GPIO_PIN_13 && spi_channel_queue != NULL)
+    {
+        /* Create RECV message to trigger immediate reception */
+        MSG_T recv_msg;
+        msg_init(&recv_msg);
+        recv_msg.src_task = rx_config.requested_task;  /* From ISR context */
+        recv_msg.dest_task = TASK_SPI_CHANNEL;
+        recv_msg.cmd = CMD_EXEC;
+        recv_msg.param = PARAM_EXEC_RECV;
+        recv_msg.val1_u32 = rx_config.payload_field;
+
+        /* High priority insert (from ISR) */
+        route_message(&recv_msg);
+
+        /* Disable interrupt until re-armed */
+        HAL_NVIC_DisableIRQ(EXTI15_10_IRQn);
+    }
+}
+
+/* Handle CMD_EXEC operations */
+static void handle_exec_cmd(MSG_T *msg)
+{
+    uint32_t start_time;
+    
+    switch (msg->param) {
+        case PARAM_EXEC_EXPECT_RECV:
+            /* Configure RX expectation - arms GPIO interrupt */
+            rx_config.requested_task = msg->src_task;
+            rx_config.payload_field = msg->val1_u32;
+
+            /* Enable GPIO EXTI interrupt for Radio RX ready (PD13) */
+            HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+
+            msg->ack = 1;  /* Immediate ACK */
+            break;
+            
+        case PARAM_EXEC_RECV:
+            /* Receive data (triggered by ISR) */
+            {
+                uint32_t size = sizeof(MSG_T);  /* Always 16 bytes for control messages */
+                uint8_t *ctrl_buf = shared_buf_get(SHARED_BUF_CTRL);
+                
+                if (!ctrl_buf) {
+                    uprintf("%s:%d, RX: Invalid control buffer\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                    break;
+                }
+                
+                /* Receive into shared control buffer */
+                if (HAL_SPI_Receive(&hspi2, ctrl_buf, size, 1000) == HAL_OK) {
+                    /* Copy received data into message structure */
+                    memcpy(msg, ctrl_buf, size);
+                    msg->ack = 1;
+                    msg->p2 = size;  /* Actual received size */
+                } else {
+                    uprintf("%s:%d, RX: Failed\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_SEND:
+            /* Transmit data */
+            start_time = HAL_GetTick();
+            {
+                uint8_t buf_idx = msg->shared_buf.index;
+                uint8_t *tx_buffer;
+                uint32_t tx_size;
+                
+                if ((buf_idx - SHARED_BUF_JPEG0) >= JPEG_BUFFER_COUNT) {
+                    uprintf("%s:%d, TX: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
+                    msg->ack = -1;
+                    break;
+                }
+
+                tx_buffer = shared_buf_get(buf_idx);
+                tx_size = msg->shared_buf.size;
+
+                if (tx_buffer == NULL) {
+                    uprintf("%s:%d, TX: Invalid buffer address\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                    break;
+                }
+                
+                if (tx_size == 0 || tx_size > JPEG_BUFFER_SIZE) {
+                    uprintf("%s:%d, TX: Invalid buffer size %lu\r\n", __FILE__, __LINE__, tx_size);
+                    msg->ack = -1;
+                    break;
+                }
+#if GATE_SPI_TX == 0
+                if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {
+                    uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                    break;
+                }
+#else
+                osDelay(12);
+#endif
+                uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
+                msg->ack = 1;
+            }
+            break;
+            
+        default:
+            uprintf("%s:%d, SPI: Unknown EXEC param 0x%02X\r\n", __FILE__, __LINE__, msg->param);
+            msg->ack = -1;
+            break;
+    }
+}
+
 void SpiChannelThread(void *argument)
 {
-    uint32_t start_time = 0;
-    uint32_t tx_size = 0;
-    uint8_t *tx_buffer = NULL;
-    uprintf("%s:%d, TX Thread Started\r\n", __FILE__, __LINE__);
+    uprintf("%s:%d, SPI Channel Thread Started\r\n", __FILE__, __LINE__);
 
     g_spi_tx_event_flags = osEventFlagsNew(NULL);
 
@@ -110,45 +232,46 @@ void SpiChannelThread(void *argument)
         if (osMessageQueueGet(spi_channel_queue, &msg, NULL, osWaitForever) != osOK) {
             continue;
         }
-        start_time = HAL_GetTick();
-
-        uint8_t buf_idx = msg.shared_buf.index;
-        if (buf_idx >= JPEG_BUFFER_COUNT) {
-            uprintf("%s:%d, TX: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
-            msg.ack = -1;
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
-            continue;
-        }
-
-        tx_buffer = jpeg_buffer[buf_idx];
-        tx_size = msg.shared_buf.size;
-
-        if (tx_buffer == NULL) {
-            uprintf("%s:%d, TX: Invalid buffer address\r\n", __FILE__, __LINE__);
-            msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+        
+        /* Filter: Only process messages destined for this task */
+        if (msg.dest_task != TASK_SPI_CHANNEL) {
             continue;
         }
         
-        if (tx_size == 0 || tx_size > JPEG_BUFFER_SIZE) {
-            uprintf("%s:%d, TX: Invalid buffer size %d skipping\r\n", __FILE__, __LINE__, tx_size);
-            msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
-            continue;
+        /* Process message based on command */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                /* Initialize SPI channel */
+                uprintf("%s:%d, SPI: INIT\r\n", __FILE__, __LINE__);
+                msg.ack = 1;
+                break;
+                
+            case CMD_START:
+                /* Start SPI operations */
+                uprintf("%s:%d, SPI: START\r\n", __FILE__, __LINE__);
+                msg.ack = 1;
+                break;
+                
+            case CMD_STOP:
+                /* Stop SPI operations */
+                uprintf("%s:%d, SPI: STOP\r\n", __FILE__, __LINE__);
+                msg.ack = 1;
+                break;
+                
+            case CMD_EXEC:
+                /* Execute specific operations */
+                handle_exec_cmd(&msg);
+                break;
+                
+            default:
+                uprintf("%s:%d, SPI: Unknown CMD 0x%02X\r\n", __FILE__, __LINE__, msg.cmd);
+                msg.ack = -1;
+                break;
         }
         
-#if 1
-        if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {
-            uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
-            msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
-            continue;
+        /* Route message if acknowledged and has a source task */
+        if (msg.ack != 0 && msg.src_task != TASK_NONE) {
+            route_message(&msg);
         }
-#else
-        osDelay(11);  // Simulate SPI transmission delay for testing
-#endif
-
-        uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
-        osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
     }
 }

@@ -5,18 +5,14 @@
 #include "ov5640_hal_adapter.h"
 #include "utils.h"
 #include <string.h>
+#include "tim.h"
+#include "shared_buffers.h"
+#include "message_router.h"
 
-extern TIM_HandleTypeDef htim2;
-
-osEventFlagsId_t ifc_event_flags = NULL;
+static osEventFlagsId_t ifc_event_flags = NULL;
 osMessageQueueId_t ifc_msg_queue = NULL;
-osMessageQueueId_t capture_msg_queue = NULL;
-osMessageQueueId_t jpeg_msg_queue = NULL;
-osMessageQueueId_t spi_channel_queue = NULL;
 
-__attribute__((section(".raw_buffers"), aligned(32))) uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
-__attribute__((section(".raw_buffers"), aligned(32))) uint8_t jpeg_buffer[JPEG_BUFFER_COUNT][JPEG_BUFFER_SIZE];
-uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
+static uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
 
 /* Pipeline state */
 static uint32_t cycle_num = 0;
@@ -76,26 +72,26 @@ static void drive_pipeline(void)
     /* Start capture */
     MSG_T msg;
     build_worker_msg(&msg, PARAM_EXEC_DCMI_CAPTURE, TASK_DCMI_CAPTURE);
-    msg.shared_buf.index = cap_buf;
+    msg.shared_buf.index = cap_buf + SHARED_BUF_FRAME0;
     msg.shared_buf.size = FRAME_BUFFER_SIZE;
-    osMessageQueuePut(capture_msg_queue, &msg, msg.priority, osWaitForever);
+    route_message(&msg);
 
     /* JPEG compression pipeline */
     if (cycle_num > 0) {
         expected_flags |= EVT_JPEG_DONE;
         build_worker_msg(&msg, PARAM_EXEC_JPEG_COMPRESS, TASK_JPEG_CONVERT);
-        msg.shared_bufs.in = jpeg_in;
-        msg.shared_bufs.out = jpeg_out;
-        osMessageQueuePut(jpeg_msg_queue, &msg, msg.priority, osWaitForever);
+        msg.shared_bufs.in = jpeg_in + SHARED_BUF_FRAME0;
+        msg.shared_bufs.out = jpeg_out + SHARED_BUF_JPEG0;
+        route_message(&msg);
     }
     
     /* TX compressed JPEG data - start from cycle 2 */
     if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
         expected_flags |= EVT_TX_DONE;
         build_worker_msg(&msg, PARAM_EXEC_SEND, TASK_SPI_CHANNEL);
-        msg.shared_buf.index = tx_buf;
-        msg.shared_buf.size = jpeg_sizes[tx_buf];
-        osMessageQueuePut(spi_channel_queue, &msg, msg.priority, osWaitForever);
+        msg.shared_buf.index = tx_buf + SHARED_BUF_JPEG0;
+        msg.shared_buf.size = jpeg_sizes[msg.shared_buf.index - SHARED_BUF_JPEG0];
+        route_message(&msg);
     }
 }
 
@@ -112,7 +108,9 @@ static void handle_exec_cmd(MSG_T *msg)
         
     case PARAM_EXEC_JPEG_COMPRESS:
         /* Extract output JPEG buffer index from lower byte */
-        uint8_t jpeg_index = msg->shared_buf.index;
+        uint8_t jpeg_index = 255;
+        if (SHARED_BUF_JPEG0 == msg->shared_buf.index) jpeg_index = 0;
+        if (SHARED_BUF_JPEG1 == msg->shared_buf.index) jpeg_index = 1;
         if (jpeg_index >= JPEG_BUFFER_COUNT) {
             uprintf("%s:%d, JPEG: Invalid output buffer index %u\r\n", __FILE__, __LINE__, jpeg_index);
             break;
@@ -121,7 +119,6 @@ static void handle_exec_cmd(MSG_T *msg)
         if (msg->ack < 0) {
             uprintf("%s:%d, JPEG: Compression failed\r\n", __FILE__, __LINE__);
             jpeg_sizes[jpeg_index] = 0;
-            memset(jpeg_buffer[jpeg_index], 0, JPEG_BUFFER_SIZE);
             break;
         }
 
@@ -149,17 +146,10 @@ void ImageFlowCoordinator(void *argument)
     MSG_T msg;
     uint32_t flags;
 
-    if (ifc_event_flags == NULL || ifc_msg_queue == NULL ||
-        capture_msg_queue == NULL || jpeg_msg_queue == NULL || spi_channel_queue == NULL) {
-        uprintf("%s:%d, IFC IPC objects not initialized!\r\n", __FILE__, __LINE__);
-        return;
-    }
-
+    ifc_event_flags = osEventFlagsNew(NULL);
     Camera_Init_Sequence();
-    memset(jpeg_buffer[0], 0, JPEG_BUFFER_SIZE);
-    memset(jpeg_buffer[1], 0, JPEG_BUFFER_SIZE);
     uprintf("%s:%d, Pipeline started\r\n", __FILE__, __LINE__);
-    
+
     /* Start first pipeline cycle */
     drive_pipeline();
     pipeline_active = 1;
@@ -189,7 +179,6 @@ void ImageFlowCoordinator(void *argument)
             flags = osEventFlagsGet(ifc_event_flags);
             if ((flags & expected_flags) == expected_flags) {
 
-                expected_flags = 0;
                 uint32_t cycle_time = HAL_GetTick() - cycle_start;
                 uprintf("+++ Frame %lu time: %lums !!!\r\n", cycle_num, cycle_time);
 

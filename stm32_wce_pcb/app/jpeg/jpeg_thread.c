@@ -4,8 +4,10 @@
 #include "jpeg.h"
 #include "message.h"
 #include "cache_utils.h"
+#include "shared_buffers.h"
+#include "message_router.h"
 
-extern JPEG_HandleTypeDef hjpeg;
+osMessageQueueId_t jpeg_msg_queue = NULL;
 
 void JpegThread(void *argument)
 {
@@ -27,25 +29,30 @@ void JpegThread(void *argument)
         if (osMessageQueueGet(jpeg_msg_queue, &msg, NULL, osWaitForever) != osOK) {
             continue;
         }
+        
+        /* Filter: Only process messages destined for this task */
+        if (msg.dest_task != TASK_JPEG_CONVERT) {
+            continue;
+        }
         start_time = HAL_GetTick();
 
         uint8_t in_idx = msg.shared_bufs.in;
         uint8_t out_idx = msg.shared_bufs.out;
-
-        if (in_idx >= FRAME_BUFFER_COUNT || out_idx >= JPEG_BUFFER_COUNT) {
+        
+        if (((in_idx - SHARED_BUF_FRAME0)  >= FRAME_BUFFER_COUNT) || ((out_idx - SHARED_BUF_JPEG0) >= JPEG_BUFFER_COUNT)) {
             uprintf("%s:%d, JPEG: Invalid buffer indices in=%u out=%u\r\n", __FILE__, __LINE__, in_idx, out_idx);
             msg.ack = -1;
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+            route_message(&msg);
             continue;
         }
 
-        src_buf = framebuffer[in_idx];
-        dst_buf = jpeg_buffer[out_idx];
+        src_buf = shared_buf_get(in_idx);
+        dst_buf = shared_buf_get(out_idx);
 
         if (NULL == src_buf || NULL == dst_buf) {
             uprintf("%s:%d, JPEG: Invalid input/output buffer %p, %p\r\n", __FILE__, __LINE__, src_buf, dst_buf);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+            route_message(&msg);
             continue;
         }
 
@@ -62,7 +69,7 @@ void JpegThread(void *argument)
         } else {
             uprintf("%s:%d, JPEG: Failed\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+            route_message(&msg);
             continue;
         }
 
@@ -81,13 +88,14 @@ void JpegThread(void *argument)
         if (jpeg_eoi_detected == 0) {
             uprintf("%s:%d, JPEG: EOI not detected within timeout\r\n", __FILE__, __LINE__);
             msg.ack = -1; /* indicate failure */
-            osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+            route_message(&msg);
             continue;
         }
 
+        msg.ack = 1; /* indicate success */
         msg.shared_buf.index = out_idx;  /* Return output buffer index */
         msg.shared_buf.size = jpeg_size_local;  /* Return JPEG size */
         uprintf("   [JPEG] %lums\r\n", HAL_GetTick() - start_time);
-        osMessageQueuePut(ifc_msg_queue, &msg, 0, osWaitForever);
+        route_message(&msg);
     }
 }

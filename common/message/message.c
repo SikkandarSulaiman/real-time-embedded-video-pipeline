@@ -138,8 +138,6 @@ static const char* msg_param_name(uint8_t param) {
             return "SEND";
         case PARAM_EXEC_RECV:
             return "RECV";
-        case PARAM_EXEC_DONE:
-            return "DONE";
         default:
             return "UNKNOWN";
     }

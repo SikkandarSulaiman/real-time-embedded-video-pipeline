@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "image_flow_coordinator.h"
+#include "control_flow_coordinator.h"
 #include "message.h"
 /* USER CODE END Includes */
 
@@ -47,11 +48,24 @@ typedef StaticTask_t osStaticThreadDef_t;
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+extern osMessageQueueId_t ifc_msg_queue;
+extern osMessageQueueId_t cfc_msg_queue;
+extern osMessageQueueId_t capture_msg_queue;
+extern osMessageQueueId_t jpeg_msg_queue;
+extern osMessageQueueId_t spi_channel_queue;
+
 osThreadId_t ifcThreadHandle;
 const osThreadAttr_t ifcThread_attributes = {
   .name = "ifcThread",
   .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityHigh,
+};
+
+osThreadId_t cfcThreadHandle;
+const osThreadAttr_t cfcThread_attributes = {
+  .name = "cfcThread",
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
 };
 
 osThreadId_t captureThreadHandle;
@@ -105,9 +119,10 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-  ifc_event_flags = osEventFlagsNew(NULL);
   osMessageQueueAttr_t msg_queue_attr = {.name = "ifc_msg_queue"};
   ifc_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "cfc_msg_queue";
+  cfc_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "capture_msg_queue";
   capture_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "jpeg_msg_queue";
@@ -140,6 +155,11 @@ void MX_FREERTOS_Init(void) {
   ifcThreadHandle = osThreadNew(ImageFlowCoordinator, NULL, &ifcThread_attributes);
   if (ifcThreadHandle == NULL) {
       // uprintf("Failed to create ImageFlowCoordinator\r\n");
+  }
+
+  cfcThreadHandle = osThreadNew(ControlFlowCoordinator, NULL, &cfcThread_attributes);
+  if (cfcThreadHandle == NULL) {
+      // uprintf("Failed to create ControlFlowCoordinator\r\n");
   }
 
   captureThreadHandle = osThreadNew(CaptureThread, NULL, &captureThread_attributes);

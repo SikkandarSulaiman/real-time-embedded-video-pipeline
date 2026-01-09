@@ -57,6 +57,9 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define SPI_MASTER_READY_Pin GPIO_PIN_13
+#define SPI_MASTER_READY_GPIO_Port GPIOD
+#define SPI_MASTER_READY_EXTI_IRQn EXTI15_10_IRQn
 #define SPI_SLAVE_READY_Pin GPIO_PIN_5
 #define SPI_SLAVE_READY_GPIO_Port GPIOA
 
