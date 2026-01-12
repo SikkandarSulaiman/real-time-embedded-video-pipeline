@@ -30,6 +30,7 @@ SOURCES = main.c \
           channels/tcp_channel.c \
           coordinators/image_flow/image_flow_coordinator.c \
           coordinators/control_flow/control_flow_coordinator.c \
+		  coordinators/control_flow/external_message_handler.c \
           ../common/message/message.c
 
 # Object files (in build directory)

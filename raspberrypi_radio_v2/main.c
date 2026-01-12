@@ -16,7 +16,7 @@
 #include <string.h>
 
 /* Configuration Macros */
-#define LOG_LEVEL               LOG_LEVEL_INFO
+#define LOG_LEVEL               LOG_LEVEL_DEBUG
 
 /* Global application state */
 volatile bool g_app_running = true;

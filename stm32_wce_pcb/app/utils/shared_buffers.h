@@ -11,7 +11,8 @@
 
 /* Shared buffer IDs */
 typedef enum {
-    SHARED_BUF_CTRL = 0,
+    SHARED_BUF_CTRL_RX = 0,
+    SHARED_BUF_CTRL_TX,
     SHARED_BUF_FRAME0,
     SHARED_BUF_FRAME1,
     SHARED_BUF_JPEG0,

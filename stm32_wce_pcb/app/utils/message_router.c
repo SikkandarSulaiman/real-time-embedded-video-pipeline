@@ -1,5 +1,6 @@
 #include "message_router.h"
 #include "serial_log.h"
+#include <stdbool.h>
 
 /* External queue declarations - defined in threads */
 extern osMessageQueueId_t ifc_msg_queue;
@@ -30,25 +31,58 @@ static osMessageQueueId_t get_task_queue_by_id(uint8_t task_id) {
     }
 }
 
+/**
+ * @brief Get channel queue by device ID for external messages
+ * @param dev Device identifier (SRC_DEV_xxx or DEST_DEV_xxx)
+ * @param is_dest_mask True if dev is a destination mask
+ * @return osMessageQueueId_t Queue handle, or NULL if invalid
+ */
+static osMessageQueueId_t get_channel_queue_by_device(uint8_t dev, bool is_dest_mask) {
+    if (is_dest_mask) {
+        /* dest_dev uses bit masks */
+        if (dev & DEST_DEV_RADIO) return spi_channel_queue;
+        /* Add other channels as needed */
+        return NULL;
+    }
+    
+    /* src_dev uses direct values */
+    if (dev == SRC_DEV_RADIO) return spi_channel_queue;
+    /* Add other channels as needed */
+    return NULL;
+}
+
 int route_message(const MSG_T *msg) {
     if (!msg) {
         return -1;
     }
 
-    /* Determine target task: if ack != 0, route to src_task, else dest_task */
-    uint8_t target_task = (msg->ack != 0) ? msg->src_task : msg->dest_task;
+    osMessageQueueId_t target_queue = NULL;
 
-    /* Get destination queue */
-    osMessageQueueId_t target_queue = get_task_queue_by_id(target_task);
-    if (!target_queue) {
-        uprintf("Router: no queue for task 0x%02X\r\n", target_task);
-        return -1;
+    /* Check if this is an internal (SCOPE_PRIVATE) or external (SCOPE_SHARED) message */
+    if (msg->scope == SCOPE_PRIVATE) {
+        /* Internal message: route by task ID */
+        uint8_t target_task = (msg->ack != 0) ? msg->src_task : msg->dest_task;
+        target_queue = get_task_queue_by_id(target_task);
+        
+        if (!target_queue) {
+            uprintf("Router: no queue for task 0x%02X\r\n", target_task);
+            return -1;
+        }
+    } else {
+        /* External message (SCOPE_SHARED): route by device ID to channel */
+        uint8_t target_dev = (msg->ack != 0) ? msg->src_dev : msg->dest_dev;
+        target_queue = get_channel_queue_by_device(target_dev, msg->ack == 0);
+        
+        if (!target_queue) {
+            uprintf("Router: no queue for device 0x%02X\r\n", target_dev);
+            return -1;
+        }
     }
 
     /* Route message to queue */
-    osStatus_t status = osMessageQueuePut(target_queue, msg, 0, osWaitForever);
+    osStatus_t status = osMessageQueuePut(target_queue, msg, msg->priority, osWaitForever);
     if (status != osOK) {
-        uprintf("Router: failed to route msg to task 0x%02X (status=%d)\r\n", target_task, status);
+        uprintf("Router: failed to route msg (status=%d)\r\n", status);
         return -1;
     }
 

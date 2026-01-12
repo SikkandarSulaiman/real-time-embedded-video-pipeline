@@ -3,11 +3,12 @@
 
 #include <stdint.h>
 
-#define SHARED_BUF_16B_MSGFRAME      0U
-#define SHARED_BUF_HDR       1U
-#define SHARED_BUF_IMG0      2U
-#define SHARED_BUF_IMG1      3U
-#define SHARED_BUF_COUNT     4U
+#define SHARED_BUF_CTRL_RX           0U
+#define SHARED_BUF_CTRL_TX           1U
+#define SHARED_BUF_HDR               2U
+#define SHARED_BUF_IMG0              3U
+#define SHARED_BUF_IMG1              4U
+#define SHARED_BUF_COUNT             5U
 
 #define SHARED_CTRL_SIZE     16U
 #define SHARED_HDR_SIZE      4U

@@ -2,6 +2,7 @@
 #define LOG_H
 
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -34,7 +35,9 @@ static inline void log_get_timestamp(char *buf, size_t size) {
 #define LOG_ERROR(fmt, ...) do { \
     if (log_get_level() >= LOG_LEVEL_ERROR) { \
         char ts[32]; log_get_timestamp(ts, sizeof(ts)); \
-        fprintf(stderr, "[%s][ERROR][%s:%d] " fmt "\n", ts, __func__, __LINE__, ##__VA_ARGS__); \
+        const char *file = strrchr(__FILE__, '/'); \
+        file = file ? file + 1 : __FILE__; \
+        fprintf(stderr, "[%s][ERROR][%s:%d] " fmt "\n", ts, file, __LINE__, ##__VA_ARGS__); \
         fflush(stderr); \
     } \
 } while(0)
@@ -42,7 +45,9 @@ static inline void log_get_timestamp(char *buf, size_t size) {
 #define LOG_WARN(fmt, ...) do { \
     if (log_get_level() >= LOG_LEVEL_WARN) { \
         char ts[32]; log_get_timestamp(ts, sizeof(ts)); \
-        fprintf(stderr, "[%s][WARN ][%s:%d] " fmt "\n", ts, __func__, __LINE__, ##__VA_ARGS__); \
+        const char *file = strrchr(__FILE__, '/'); \
+        file = file ? file + 1 : __FILE__; \
+        fprintf(stderr, "[%s][WARN ][%s:%d] " fmt "\n", ts, file, __LINE__, ##__VA_ARGS__); \
         fflush(stderr); \
     } \
 } while(0)
@@ -50,7 +55,9 @@ static inline void log_get_timestamp(char *buf, size_t size) {
 #define LOG_INFO(fmt, ...) do { \
     if (log_get_level() >= LOG_LEVEL_INFO) { \
         char ts[32]; log_get_timestamp(ts, sizeof(ts)); \
-        printf("[%s][INFO ][%s] " fmt "\n", ts, __func__, ##__VA_ARGS__); \
+        const char *file = strrchr(__FILE__, '/'); \
+        file = file ? file + 1 : __FILE__; \
+        printf("[%s][INFO ][%s] " fmt "\n", ts, file, ##__VA_ARGS__); \
         fflush(stdout); \
     } \
 } while(0)
@@ -58,7 +65,9 @@ static inline void log_get_timestamp(char *buf, size_t size) {
 #define LOG_DEBUG(fmt, ...) do { \
     if (log_get_level() >= LOG_LEVEL_DEBUG) { \
         char ts[32]; log_get_timestamp(ts, sizeof(ts)); \
-        printf("[%s][DEBUG][%s:%d] " fmt "\n", ts, __func__, __LINE__, ##__VA_ARGS__); \
+        const char *file = strrchr(__FILE__, '/'); \
+        file = file ? file + 1 : __FILE__; \
+        printf("[%s][DEBUG][%s:%d] " fmt "\n", ts, file, __LINE__, ##__VA_ARGS__); \
         fflush(stdout); \
     } \
 } while(0)

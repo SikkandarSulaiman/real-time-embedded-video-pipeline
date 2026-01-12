@@ -4,6 +4,11 @@
 #include "string.h"
 #include "inttypes.h"
 
+#ifdef STM32H743xx
+#include "serial_log.h"
+#define printf uprintf
+#endif
+
 void msg_init(MSG_PTR msg)
 {
     if (msg == NULL) {
@@ -120,6 +125,8 @@ static const char* msg_param_name(uint8_t param) {
             return "NONE";
         case PARAM_CFG_RSSI:
             return "CFG_RSSI";
+        case PARAM_CFG_UPTIME:
+            return "CFG_UPTIME";
         case PARAM_EXEC_IMAGE_READY:
             return "IMAGE_READY";
         case PARAM_EXEC_HANDSHAKE:
@@ -219,4 +226,11 @@ MSG_T msg_create_internal_ex(uint8_t src_task, uint8_t dest_task,
     msg.type = type;
     msg.end_byte = MSG_END_BYTE;
     return msg;
+}
+
+uint8_t is_valid_msg(MSG_PTR msg) {
+    if (msg == NULL) {
+        return 0;
+    }
+    return (msg->start_byte == MSG_START_BYTE) && (msg->end_byte == MSG_END_BYTE);
 }

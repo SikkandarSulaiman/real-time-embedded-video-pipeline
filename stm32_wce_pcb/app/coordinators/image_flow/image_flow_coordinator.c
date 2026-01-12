@@ -18,7 +18,6 @@ static uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
 static uint32_t cycle_num = 0;
 static uint32_t expected_flags = 0;
 static uint32_t cycle_start = 0;
-static uint8_t pipeline_active = 0;
 
 static void Camera_Init_Sequence(void)
 {
@@ -146,13 +145,14 @@ void ImageFlowCoordinator(void *argument)
     MSG_T msg;
     uint32_t flags;
 
+    osThreadExit();
+
     ifc_event_flags = osEventFlagsNew(NULL);
     Camera_Init_Sequence();
-    uprintf("%s:%d, Pipeline started\r\n", __FILE__, __LINE__);
+    uprintf("%s:%d, Pipeline skipped\r\n", __FILE__, __LINE__);
 
     /* Start first pipeline cycle */
     drive_pipeline();
-    pipeline_active = 1;
     
     while (1) {
         /* Wait for completion messages from worker threads */

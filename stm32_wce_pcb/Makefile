@@ -96,6 +96,7 @@ app/jpeg/jpeg_thread.c \
 app/channels/spi_channel.c \
 app/coordinators/image_flow/image_flow_coordinator.c \
 app/coordinators/control_flow/control_flow_coordinator.c \
+app/coordinators/control_flow/external_message_handler.c \
 app/cam/ov5640.c \
 app/cam/ov5640_hal_adapter.c \
 Core/Src/gpio.c \

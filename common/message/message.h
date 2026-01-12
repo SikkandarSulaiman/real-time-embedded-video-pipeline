@@ -80,7 +80,7 @@ typedef enum MSG_PRIO {
     ( ((uint32_t)(src_dev) & 0x3U)        | \
       (((uint32_t)(dest_dev) & 0xFU)   << 2)  | \
       (((uint32_t)(SCOPE_SHARED))     << 6)  | \
-      (((uint32_t)(ORIGIN_INTERNAL))    << 7)  | \
+      (((uint32_t)(ORIGIN_EXTERNAL))    << 7)  | \
       (((uint32_t)(0) & 0xFU)  << 8)  | \
       (((uint32_t)(0) & 0xFU) << 12) | \
       (((uint32_t)(cmd_val) & 0xFFU)  << 16) | \
@@ -104,6 +104,9 @@ typedef enum {
     MSG_RADIO_WCEPCB_GET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_GETCFG, PARAM_CFG_UPTIME),
     MSG_RADIO_WCEPCB_SET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_SETCFG, PARAM_CFG_UPTIME),
     MSG_RADIO_WCEPCB_UNSET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_UNSETCFG, PARAM_CFG_UPTIME),
+    MSG_WCEPCB_RADIO_GET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_GETCFG, PARAM_CFG_UPTIME),
+    MSG_WCEPCB_RADIO_SET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_SETCFG, PARAM_CFG_UPTIME),
+    MSG_WCEPCB_RADIO_UNSET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_UNSETCFG, PARAM_CFG_UPTIME),
     MSG_WCEPCB_RADIO_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
     MSG_RADIO_RECVR_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_RECVR, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
 } MSG_ID_T;
@@ -211,6 +214,7 @@ typedef struct MSG_PACKED {
 void msg_init(MSG_PTR msg);
 void print_msg(MSG_PTR msg);
 void print_msg_decoded(MSG_PTR msg);
+uint8_t is_valid_msg(MSG_PTR msg);
 
 /* Helper functions for dynamic internal message creation */
 MSG_T msg_create_internal(uint8_t src_task, uint8_t dest_task, uint8_t cmd, uint8_t param);
