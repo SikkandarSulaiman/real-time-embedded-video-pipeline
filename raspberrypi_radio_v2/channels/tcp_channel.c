@@ -146,6 +146,22 @@ int tcp_channel_setup(void) {
     return 0;
 }
 
+/* Initialize TCP channel (setup + start workers) - synchronous */
+int tcp_channel_init(void) {
+    if (tcp_channel_setup() != 0) {
+        LOG_ERROR("TCP: Failed to setup channel");
+        return -1;
+    }
+    
+    if (channel_tcp_start_workers() != 0) {
+        LOG_ERROR("TCP: Failed to start workers");
+        return -1;
+    }
+    
+    LOG_INFO("TCP channel initialized and workers started");
+    return 0;
+}
+
 /* ===== Message Queue Worker Thread Implementation ===== */
 
 /* Handler for CMD_EXEC operations */
@@ -257,8 +273,9 @@ static void* tcp_channel_worker_thread(void *arg) {
                 break;
         }
         
-        /* Route response back to sender */
-        if (msg.ack != 0) {
+        /* Route response back to sender if this was a command from another task */
+        /* Only route if TCP is NOT the originator */
+        if (msg.ack != 0 && msg.src_task != TASK_TCP_CHANNEL) {
             route_message(&msg);
         }
     }

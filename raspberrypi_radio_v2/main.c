@@ -65,57 +65,52 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     
-    /* Setup SPI channel (input) with defaults */
+    /* Stage 1 (Synchronous): Initialize all coordinators and channels */
+    LOG_INFO("========================================");
+    LOG_INFO("  Stage 1: Initializing subsystems");
+    LOG_INFO("========================================");
+    
+    /* Initialize coordinators - creates threads immediately */
+    if (control_flow_coordinator.init() != 0) {
+        LOG_ERROR("Failed to initialize control flow coordinator");
+        task_queues_cleanup();
+        return EXIT_FAILURE;
+    }
+    
+    if (image_flow_coordinator.init() != 0) {
+        LOG_ERROR("Failed to initialize image flow coordinator");
+        task_queues_cleanup();
+        return EXIT_FAILURE;
+    }
+    
+    /* Initialize channels - setup and start workers */
     spi_config_t spi_config = SPI_DEFAULT_CONFIG;
-    
-    if (spi_channel_setup(&spi_config) != 0) {
-        LOG_ERROR("Failed to setup SPI channel");
+    if (spi_channel_init(&spi_config) != 0) {
+        LOG_ERROR("Failed to initialize SPI channel");
         task_queues_cleanup();
         return EXIT_FAILURE;
     }
     
-    /* Start SPI channel worker threads (waits on message queue) */
-    if (channel_spi_start_workers() != 0) {
-        LOG_ERROR("Failed to start SPI channel workers");
+    if (tcp_channel_init() != 0) {
+        LOG_ERROR("Failed to initialize TCP channel");
         task_queues_cleanup();
         return EXIT_FAILURE;
     }
     
-    /* Setup TCP channel (output) with defaults */
-    if (tcp_channel_setup() != 0) {
-        LOG_ERROR("Failed to setup TCP channel");
-        channel_spi_stop_workers();
-        task_queues_cleanup();
-        return EXIT_FAILURE;
-    }
+    LOG_INFO("Stage 1 complete: All threads running and listening");
+
     
-    /* Start TCP channel worker threads (waits on message queue) */
-    if (channel_tcp_start_workers() != 0) {
-        LOG_ERROR("Failed to start TCP channel workers");
-        channel_spi_stop_workers();
-        task_queues_cleanup();
-        return EXIT_FAILURE;
-    }
-    
-    /* Kick off configuration via message queues (non-blocking) */
-    /* Open channels so we can start streaming once ready */
-    LOG_DEBUG("Main: triggering SPI open message");
+    /* Send OPEN commands to channels */
     trigger_msg(g_spi_channel_task_queue, TASK_SPI_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
     trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
-    
-    sleep(1); /* brief pause for threads to execute action */
 
-    /* Main event loop */
-    bool cfc_thread_started = false;
-    bool ifc_thread_started = false;
-    bool cfc_init_ack = false;
-    bool ifc_init_ack = false;
-    bool cfc_start_ack = false;
-    bool ifc_start_ack = false;
+    /* Main event loop - 3-stage initialization with ACK tracking */
+    bool channels_opened = false;
     bool spi_open_ack = false;
     bool tcp_open_ack = false;
-    bool init_msgs_sent = false;
-    bool start_msgs_sent = false;
+    bool coordinators_started = false;
+    bool cfc_start_ack = false;
+    bool ifc_start_ack = false;
     
     while (g_app_running) {
         MSG_T msg = {0};
@@ -125,93 +120,62 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        LOG_DEBUG("Main received message:");
+        LOG_DEBUG("Main received ACK from task %u, cmd %u, param %u, ack %d",
+                  msg.src_task, msg.cmd, msg.param, msg.ack);
 
         if (msg.ack == 0) {
-            /* Should not see unacked msgs here */
             LOG_WARN("Main: ignoring unacked message");
             continue;
         }
 
-        /* Route by cmd/param instead of full msg_id */
-        if (msg.cmd == CMD_INIT) {
-            if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
-                if (msg.ack > 0) cfc_init_ack = true;
-                else {
-                    LOG_ERROR("Control flow coordinator initialization failed");
+        /* Track channel OPEN ACKs */
+        if (msg.cmd == CMD_EXEC && msg.param == PARAM_EXEC_OPEN) {
+            if (msg.dest_task == TASK_SPI_CHANNEL) {
+                spi_open_ack = (msg.ack > 0);
+                if (!spi_open_ack) {
+                    LOG_ERROR("SPI channel failed to open");
                     g_app_running = false;
                 }
-            } else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
-                if (msg.ack > 0) ifc_init_ack = true;
-                else {
-                    LOG_ERROR("Image flow coordinator initialization failed");
-                    g_app_running = false;
+            } else if (msg.dest_task == TASK_TCP_CHANNEL) {
+                tcp_open_ack = (msg.ack > 0);
+                if (!tcp_open_ack) {
+                    LOG_WARN("TCP channel failed to open (may retry automatically)");
                 }
             }
-        } else if (msg.cmd == CMD_START) {
+        }
+        
+        /* Track coordinator START ACKs */
+        else if (msg.cmd == CMD_START) {
             if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
-                if (msg.ack > 0) cfc_start_ack = true;
-                else {
+                cfc_start_ack = (msg.ack > 0);
+                if (!cfc_start_ack) {
                     LOG_ERROR("Control flow coordinator start failed");
                     g_app_running = false;
                 }
             } else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
-                if (msg.ack > 0) ifc_start_ack = true;
-                else {
+                ifc_start_ack = (msg.ack > 0);
+                if (!ifc_start_ack) {
                     LOG_ERROR("Image flow coordinator start failed");
                     g_app_running = false;
                 }
             }
-        } else if (msg.cmd == CMD_EXEC) {
-            if (msg.param == PARAM_EXEC_OPEN) {
-                if (msg.dest_task == TASK_SPI_CHANNEL) {
-                    if (msg.ack > 0) spi_open_ack = true;
-                    else {
-                        LOG_ERROR("SPI channel failed to open");
-                        g_app_running = false;
-                    }
-                } else if (msg.dest_task == TASK_TCP_CHANNEL) {
-                    if (msg.ack > 0) tcp_open_ack = true;
-                    else {
-                        LOG_ERROR("TCP channel failed to open and connect. Retrying...");
-                        trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_OPEN);
-                    }
-                }
-            }
         }
 
-        if (spi_open_ack && tcp_open_ack && !cfc_thread_started && !ifc_thread_started) {
-            LOG_INFO("Starting control/image flow coordinator threads...");
-            if (control_flow_coordinator.start && control_flow_coordinator.start() != 0) {
-                LOG_ERROR("Failed to start control flow coordinator");
-                g_app_running = false;
-                continue;
-            }
-            if (image_flow_coordinator.start() != 0) {
-                LOG_ERROR("Failed to start image flow coordinator");
-                g_app_running = false;
-                continue;
-            }
-            cfc_thread_started = true;
-            ifc_thread_started = true;
-        }
-
-        if (cfc_thread_started && ifc_thread_started && !init_msgs_sent) {
-            trigger_msg(g_control_flow_task_queue, TASK_CONTROL_FLOW_COORD, CMD_INIT, PARAM_NONE);
-            trigger_msg(g_image_flow_task_queue, TASK_IMAGE_FLOW_COORD, CMD_INIT, PARAM_NONE);
-            init_msgs_sent = true;
-        }
-
-        if (init_msgs_sent && cfc_init_ack && ifc_init_ack && !start_msgs_sent) {
+        /* Stage 2→3: Channels opened → Start coordinators */
+        if (!coordinators_started && !channels_opened && spi_open_ack && tcp_open_ack) {
+            channels_opened = true;
+            LOG_INFO("Stage 2 complete: Channels opened successfully");
             trigger_msg(g_control_flow_task_queue, TASK_CONTROL_FLOW_COORD, CMD_START, PARAM_NONE);
             trigger_msg(g_image_flow_task_queue, TASK_IMAGE_FLOW_COORD, CMD_START, PARAM_NONE);
-            start_msgs_sent = true;
+            coordinators_started = true;
         }
 
-        if (!g_app_initialized && cfc_start_ack && ifc_start_ack && spi_open_ack && tcp_open_ack) {
+        /* System operational when all stages complete */
+        if (!g_app_initialized && coordinators_started && cfc_start_ack && ifc_start_ack) {
             g_app_initialized = true;
-            LOG_INFO("All systems operational!");
-             LOG_INFO("Press Ctrl+C to shutdown...");
+            LOG_INFO("Stage 3 complete: Coordinators started successfully");
+            LOG_INFO("------ALL SYSTEMS OPERATIONAL!------");
+            LOG_INFO("Press Ctrl+C to shutdown...");
         }
     }
     
@@ -222,8 +186,6 @@ int main(int argc, char **argv) {
     /* Close channels */
     trigger_msg(g_spi_channel_task_queue, TASK_SPI_CHANNEL, CMD_EXEC, PARAM_EXEC_CLOSE);
     trigger_msg(g_tcp_channel_task_queue, TASK_TCP_CHANNEL, CMD_EXEC, PARAM_EXEC_CLOSE);
-    image_flow_coordinator.stop();
-    if (control_flow_coordinator.stop) control_flow_coordinator.stop();
     
     /* Stop channel worker threads */
     channel_spi_stop_workers();

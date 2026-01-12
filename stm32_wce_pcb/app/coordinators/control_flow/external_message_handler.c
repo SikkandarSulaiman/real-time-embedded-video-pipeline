@@ -5,12 +5,8 @@
 #include "stm32h7xx_hal.h"
 #include <string.h>
 
-/* Timer for periodic uptime requests */
-static osTimerId_t uptime_request_timer = NULL;
-static bool timer_created = false;
-
-/* Forward declaration */
-static void uptime_request_timer_callback(void *argument);
+/* Track RX armed state */
+static volatile bool rx_is_armed = false;
 
 /**
  * Send response message back through SPI channel
@@ -32,58 +28,11 @@ int send_response_via_spi(uint8_t buffer_index)
 }
 
 /**
- * Timer callback to send uptime request to Radio
+ * Set RX armed state (called by CFC when RX is armed/disarmed)
  */
-static void uptime_request_timer_callback(void *argument)
+void set_rx_armed_state(bool armed)
 {
-    (void)argument;
-    
-    /* Create GET_UPTIME message in shared TX buffer */
-    uint8_t *ctrl_buf = shared_buf_get(SHARED_BUF_CTRL_TX);
-    if (!ctrl_buf) {
-        uprintf("%s:%d, EXT_MSG: Failed to get TX buffer\r\n", __FILE__, __LINE__);
-        return;
-    }
-    
-    MSG_T *get_uptime_msg = (MSG_T *)ctrl_buf;
-    msg_init(get_uptime_msg);
-    get_uptime_msg->msg_id = MSG_WCEPCB_RADIO_GET_UPTIME;
-    get_uptime_msg->ack = 0;  /* Request, not response */
-    
-    /* Send via SPI channel */
-    MSG_T req;
-    msg_init(&req);
-    req.src_task = TASK_CONTROL_FLOW_COORD;
-    req.dest_task = TASK_SPI_CHANNEL;
-    req.cmd = CMD_EXEC;
-    req.param = PARAM_EXEC_SEND;
-    req.shared_buf.index = SHARED_BUF_CTRL_TX;
-    req.shared_buf.size = sizeof(MSG_T);
-    
-    uprintf("%s:%d, EXT_MSG: Requesting Radio uptime\r\n", __FILE__, __LINE__);
-    route_message(&req);
-}
-
-/**
- * Initialize uptime request timer (create once, start on demand)
- */
-void init_uptime_request_timer(void)
-{
-    if (!timer_created) {
-        const osTimerAttr_t timer_attr = {
-            .name = "UptimeReqTimer"
-        };
-        
-        /* Create one-shot timer */
-        uptime_request_timer = osTimerNew(uptime_request_timer_callback, osTimerOnce, NULL, &timer_attr);
-        
-        if (uptime_request_timer != NULL) {
-            uprintf("%s:%d, EXT_MSG: Uptime request timer created (one-shot, 5s)\r\n", __FILE__, __LINE__);
-            timer_created = true;
-        } else {
-            uprintf("%s:%d, EXT_MSG: Failed to create timer\r\n", __FILE__, __LINE__);
-        }
-    }
+    rx_is_armed = armed;
 }
 
 /**
@@ -101,6 +50,15 @@ int process_external_msg(MSG_T *ext_msg)
     
     /* Handle based on message ID */
     switch (ext_msg->msg_id) {
+        case MSG_RADIO_WCEPCB_PING:
+            /* Radio checking if STM32 is available (handshake) */
+            uprintf("%s:%d, EXT_MSG: PING from Radio - responding\r\n", __FILE__, __LINE__);
+            
+            /* Simply acknowledge the ping */
+            ext_msg->ack = 1;  /* Mark as response */
+            
+            return 1;  /* Response needs to be sent */
+        
         case MSG_RADIO_WCEPCB_GET_UPTIME:
             /* Radio requesting STM32 uptime */
             uprintf("%s:%d, EXT_MSG: GET_UPTIME request from Radio\r\n", __FILE__, __LINE__);
@@ -110,31 +68,7 @@ int process_external_msg(MSG_T *ext_msg)
             ext_msg->ack = 1;  /* Mark as response */
             uprintf("%s:%d, EXT_MSG: Responding with uptime %lu ms\r\n", __FILE__, __LINE__, ext_msg->val1_u32);
             
-            /* Create timer on first call */
-            init_uptime_request_timer();
-            
-            /* Start/restart one-shot timer for 5 seconds */
-            if (uptime_request_timer != NULL) {
-                osTimerStart(uptime_request_timer, 500);
-            }
-            
             return 1;  /* Response needs to be sent */
-        
-        case MSG_WCEPCB_RADIO_GET_UPTIME:
-            /* Response from Radio with its uptime */
-            if (ext_msg->ack != 0) {
-                uint32_t uptime_ms = ext_msg->val1_u32;
-                uint32_t uptime_sec = uptime_ms / 1000;
-                uint32_t hours = uptime_sec / 3600;
-                uint32_t minutes = (uptime_sec % 3600) / 60;
-                uint32_t seconds = uptime_sec % 60;
-                
-                uprintf("%s:%d, >>> RADIO UPTIME: %luh %lum %lus (%lu ms) <<<\r\n", 
-                        __FILE__, __LINE__, hours, minutes, seconds, uptime_ms);
-                
-                return 0;  /* No response needed */
-            }
-            break;
             
         default:
             /* Unknown message ID */

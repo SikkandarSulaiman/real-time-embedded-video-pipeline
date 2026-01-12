@@ -244,6 +244,22 @@ int spi_channel_setup(const spi_config_t *config) {
     return 0;
 }
 
+/* Initialize SPI channel (setup + start workers) - synchronous */
+int spi_channel_init(const spi_config_t *config) {
+    if (spi_channel_setup(config) != 0) {
+        LOG_ERROR("SPI: Failed to setup channel");
+        return -1;
+    }
+    
+    if (channel_spi_start_workers() != 0) {
+        LOG_ERROR("SPI: Failed to start workers");
+        return -1;
+    }
+    
+    LOG_INFO("SPI channel initialized and workers started");
+    return 0;
+}
+
 /* ===== Message Queue Worker Thread Implementation ===== */
 
 /* Handler for CMD_EXEC operations */
@@ -368,9 +384,9 @@ static void* spi_channel_worker_thread(void *arg) {
                 break;
         }
 
-        /* Route response back to sender */
-        if (msg.ack != 0) {
-            LOG_DEBUG("SPI worker: routing response message %08X", msg.msg_id);
+        /* Route response back to sender if this was a command from another task */
+        /* Only route if SPI is NOT the originator */
+        if (msg.ack != 0 && msg.src_task != TASK_SPI_CHANNEL) {
             route_message(&msg);
         }
     }

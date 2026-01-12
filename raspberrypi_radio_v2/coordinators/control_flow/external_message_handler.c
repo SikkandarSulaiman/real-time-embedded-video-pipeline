@@ -7,6 +7,9 @@
 #include <time.h>
 #include <sys/sysinfo.h>
 
+/* Forward declaration for connection state update */
+extern void set_wcepcb_connected(bool connected);
+
 /**
  * Get system uptime in milliseconds
  */
@@ -33,6 +36,13 @@ int process_external_msg(MSG_T *ext_msg)
     }
     
     LOG_DEBUG("EXT_MSG: Processing msg_id 0x%08X, ack=%d", ext_msg->msg_id, ext_msg->ack);
+    
+    /* Check if this is a PING response (ack != 0) */
+    if (ext_msg->msg_id == MSG_RADIO_WCEPCB_PING && ext_msg->ack > 0) {
+        LOG_INFO(">>> WCEPCB CONNECTED - PING acknowledged <<<");
+        set_wcepcb_connected(true);
+        return 1;  /* Handled, request next control message */
+    }
     
     /* Check if this is a MSG_WCEPCB_RADIO_GET_UPTIME request (ack == 0) */
     if (ext_msg->msg_id == MSG_WCEPCB_RADIO_GET_UPTIME && ext_msg->ack == 0) {

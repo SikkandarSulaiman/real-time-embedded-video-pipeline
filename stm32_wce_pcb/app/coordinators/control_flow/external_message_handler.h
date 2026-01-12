@@ -21,8 +21,8 @@ int process_external_msg(MSG_T *ext_msg);
 int send_response_via_spi(uint8_t buffer_index);
 
 /**
- * Initialize uptime request timer (starts after first response sent)
+ * Set RX armed state (called when RX is armed/disarmed)
  */
-void init_uptime_request_timer(void);
+void set_rx_armed_state(bool armed);
 
 #endif /* EXTERNAL_MESSAGE_HANDLER_H */

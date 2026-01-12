@@ -286,6 +286,7 @@ void* image_flow_coordinator_thread(void *arg) {
                 LOG_INFO("Image flow: STOP streaming");
                 state->streaming = false;
                 state->frame_in_progress = false;
+                state->running = false;  /* Exit thread loop */
                 pipeline_reset(&state->pipe);
                 msg.ack = 1;
                 break;
@@ -316,44 +317,22 @@ void* image_flow_coordinator_thread(void *arg) {
 
 /* API Implementation */
 static int image_flow_init(void) {
-    LOG_INFO("Image flow coordinator initialized");
-    return 0;
-}
-
-static int image_flow_start(void) {
     image_flow_state_t *state = &image_flow_state;
 
     memset(state, 0, sizeof(*state));
     state->running = true;
 
     if (thread_create(&state->thread, image_flow_coordinator_thread, NULL, "img_flow") != 0) {
-        LOG_ERROR("Failed to create coordinator thread");
+        LOG_ERROR("Failed to create image flow thread");
         state->running = false;
         return -1;
     }
 
-    LOG_INFO("Image flow coordinator started");
-    return 0;
-}
-
-static int image_flow_stop(void) {
-    image_flow_state_t *state = &image_flow_state;
-
-    state->streaming = false;
-    state->running = false;
-
-    if (state->thread) {
-        thread_join(state->thread);
-        state->thread = 0;
-    }
-
-    LOG_INFO("Image flow coordinator stopped");
+    LOG_INFO("Image flow coordinator initialized and thread started");
     return 0;
 }
 
 /* Public API */
 const struct image_flow_coordinator_ops image_flow_coordinator = {
     .init = image_flow_init,
-    .start = image_flow_start,
-    .stop = image_flow_stop,
 };

@@ -25,6 +25,9 @@ typedef struct {
 /* Setup SPI channel with configuration */
 int spi_channel_setup(const spi_config_t *config);
 
+/* Initialize SPI channel (setup + start workers) - synchronous */
+int spi_channel_init(const spi_config_t *config);
+
 /* Message queue-only worker interface */
 msg_queue_t channel_spi_get_task_queue(void);
 int channel_spi_start_workers(void);

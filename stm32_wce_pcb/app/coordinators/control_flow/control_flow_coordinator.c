@@ -51,6 +51,9 @@ static void handle_exec_cmd(MSG_T *msg)
         case PARAM_EXEC_RECV:
             /* Control message received from SPI channel */
             if (msg->ack > 0) {
+                /* RX is now disarmed (ISR disabled after message received) */
+                set_rx_armed_state(false);
+                
                 uprintf("%s:%d, CFC: Control message received from SPI\r\n", __FILE__, __LINE__);
 
                 /* Get external message from shared buffer */
@@ -83,14 +86,19 @@ static void handle_exec_cmd(MSG_T *msg)
             break;
 
         case PARAM_EXEC_SEND:
-            /* TX completed - now re-arm RX */
+            /* TX completed */
             if (msg->ack > 0) {
-                uprintf("%s:%d, CFC: Response sent successfully\r\n", __FILE__, __LINE__);
+                uprintf("%s:%d, CFC: Send successful (buffer %u)\r\n", __FILE__, __LINE__, msg->shared_buf.index);
             } else {
-                uprintf("%s:%d, CFC: Response send failed\r\n", __FILE__, __LINE__);
+                uprintf("%s:%d, CFC: Send failed (buffer %u)\r\n", __FILE__, __LINE__, msg->shared_buf.index);
             }
-            /* Re-arm RX after response sent */
-            expect_control_msg_rx();
+            
+            /* Only re-arm RX if we sent a response (CTRL_RX buffer) */
+            /* If we sent a request (CTRL_TX buffer), RX should already be armed */
+            if (msg->shared_buf.index == SHARED_BUF_CTRL_RX) {
+                /* Response sent, now re-arm to receive next control message */
+                expect_control_msg_rx();
+            }
             break;
 
         case PARAM_EXEC_EXPECT_RECV:
@@ -114,8 +122,6 @@ static void handle_exec_cmd(MSG_T *msg)
 
 void ControlFlowCoordinator(void *argument)
 {
-
-    osDelay(10*1000);
     uprintf("%s:%d, CFC Thread Started\r\n", __FILE__, __LINE__);
     /* Arm RX for control messages from Radio at startup */
     expect_control_msg_rx();  

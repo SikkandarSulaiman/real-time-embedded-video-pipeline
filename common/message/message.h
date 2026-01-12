@@ -3,6 +3,7 @@
 
 #include "stdint.h"
 #include "stdbool.h"
+#include "../defs.h"
 
 #define MSG_START_BYTE                  0xAA
 #define MSG_END_BYTE                    0x55
@@ -19,9 +20,9 @@ typedef enum MSG_PRIO {
 } MSG_PRIO_T;
 
 #define SRC_DEV_NONE                    0x00U
-#define SRC_DEV_WCEPCB                  0x01U
-#define SRC_DEV_RADIO                   0x02U
-#define SRC_DEV_RECVR                   0x03U
+#define SRC_DEV_WCEPCB                  DEVICE_WCEPCB
+#define SRC_DEV_RADIO                   DEVICE_RADIO
+#define SRC_DEV_RECVR                   DEVICE_RECVR
 
 #define DEST_DEV_NONE                   0x0U
 #define DEST_DEV_WCEPCB                 (1 << 0)
@@ -66,9 +67,11 @@ typedef enum MSG_PRIO {
 #define PARAM_EXEC_FRAME_PASS           0x07U
 #define PARAM_EXEC_OPEN                 0x08U
 #define PARAM_EXEC_CLOSE                0x09U
-#define PARAM_EXEC_SEND                 0x10U
-#define PARAM_EXEC_RECV                 0x0AU
-#define PARAM_EXEC_EXPECT_RECV          0x0BU
+#define PARAM_EXEC_SEND                 0x0AU
+#define PARAM_EXEC_RECV                 0x0BU
+#define PARAM_EXEC_EXPECT_RECV          0x0CU
+#define PARAM_EXEC_STREAM_ON            0x0DU
+#define PARAM_PING                      0x0EU
 
 #define TYPE_CONTROL_FLOW               0x0U
 #define TYPE_CONTENT_DELIVERY           0x1U
@@ -109,6 +112,8 @@ typedef enum {
     MSG_WCEPCB_RADIO_UNSET_UPTIME = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_UNSETCFG, PARAM_CFG_UPTIME),
     MSG_WCEPCB_RADIO_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
     MSG_RADIO_RECVR_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_RECVR, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
+    MSG_RADIO_WCEPCB_EXEC_STREAM_ON = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_EXEC, PARAM_EXEC_STREAM_ON),
+    MSG_RADIO_WCEPCB_PING = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_NONE, PARAM_PING),
 } MSG_ID_T;
 
 /* Internal messages are created dynamically using msg_create_internal() */
