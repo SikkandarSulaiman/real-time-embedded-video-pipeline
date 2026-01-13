@@ -69,9 +69,12 @@ typedef enum MSG_PRIO {
 #define PARAM_EXEC_CLOSE                0x09U
 #define PARAM_EXEC_SEND                 0x0AU
 #define PARAM_EXEC_RECV                 0x0BU
-#define PARAM_EXEC_EXPECT_RECV          0x0CU
-#define PARAM_EXEC_STREAM_ON            0x0DU
-#define PARAM_PING                      0x0EU
+#define PARAM_EXEC_STREAM_ON            0x0CU
+#define PARAM_PING                      0x0DU
+#define PARAM_EXEC_SEND_QUEUE           0x0EU
+#define PARAM_EXEC_RECV_QUEUE           0x0FU
+#define PARAM_EXEC_SEND_BUFFER          0x10U
+#define PARAM_EXEC_RECV_BUFFER          0x11U
 
 #define TYPE_CONTROL_FLOW               0x0U
 #define TYPE_CONTENT_DELIVERY           0x1U
@@ -114,6 +117,7 @@ typedef enum {
     MSG_RADIO_RECVR_EXEC_IMAGE_READY = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_RECVR, CMD_EXEC, PARAM_EXEC_IMAGE_READY),
     MSG_RADIO_WCEPCB_EXEC_STREAM_ON = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_EXEC, PARAM_EXEC_STREAM_ON),
     MSG_RADIO_WCEPCB_PING = MAKE_E_MSG_ID(SRC_DEV_RADIO, DEST_DEV_WCEPCB, CMD_NONE, PARAM_PING),
+    MSG_WCEPCB_RADIO_PING = MAKE_E_MSG_ID(SRC_DEV_WCEPCB, DEST_DEV_RADIO, CMD_NONE, PARAM_PING),
 } MSG_ID_T;
 
 /* Internal messages are created dynamically using msg_create_internal() */

@@ -2,7 +2,7 @@
 #define TASK_QUEUES_H
 
 #include <stdint.h>
-#include "../utils/msg_queue.h"
+#include "msg_queue.h"
 
 /* Task/Entity message queues */
 extern msg_queue_t g_main_task_queue;
@@ -10,6 +10,10 @@ extern msg_queue_t g_image_flow_task_queue;
 extern msg_queue_t g_control_flow_task_queue;
 extern msg_queue_t g_spi_channel_task_queue;
 extern msg_queue_t g_tcp_channel_task_queue;
+
+/* External message queues for CFC (queue-based vs buffer-based) */
+extern msg_queue_t g_external_rx_queue;  /* Messages received from WCEPCB */
+extern msg_queue_t g_external_tx_queue;  /* Messages to send to WCEPCB */
 
 /* Initialize all task message queues */
 int task_queues_init(void);

@@ -1,7 +1,7 @@
 #ifndef SPI_CHANNEL_H
 #define SPI_CHANNEL_H
 
-#include "../utils/msg_queue.h"
+#include "msg_queue.h"
 #include <stdint.h>
 
 /* SPI channel configuration */

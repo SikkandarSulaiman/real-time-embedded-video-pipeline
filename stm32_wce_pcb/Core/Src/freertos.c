@@ -54,6 +54,10 @@ extern osMessageQueueId_t capture_msg_queue;
 extern osMessageQueueId_t jpeg_msg_queue;
 extern osMessageQueueId_t spi_channel_queue;
 
+/* External message queues for control flow */
+osMessageQueueId_t external_rx_queue = NULL;
+osMessageQueueId_t external_tx_queue = NULL;
+
 osThreadId_t ifcThreadHandle;
 const osThreadAttr_t ifcThread_attributes = {
   .name = "ifcThread",
@@ -129,6 +133,12 @@ void MX_FREERTOS_Init(void) {
   jpeg_msg_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "spi_channel_queue";
   spi_channel_queue = osMessageQueueNew(3, sizeof(MSG_T), &msg_queue_attr);
+  
+  /* External message queues for control flow */
+  msg_queue_attr.name = "external_rx_queue";
+  external_rx_queue = osMessageQueueNew(8, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "external_tx_queue";
+  external_tx_queue = osMessageQueueNew(8, sizeof(MSG_T), &msg_queue_attr);
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */

@@ -1,7 +1,7 @@
 #ifndef TCP_CHANNEL_H
 #define TCP_CHANNEL_H
 
-#include "../utils/msg_queue.h"
+#include "msg_queue.h"
 #include <stdint.h>
 #include <stdbool.h>
 

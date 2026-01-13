@@ -31,6 +31,7 @@ SOURCES = main.c \
           coordinators/image_flow/image_flow_coordinator.c \
           coordinators/control_flow/control_flow_coordinator.c \
 		  coordinators/control_flow/external_message_handler.c \
+		  coordinators/control_flow/gpio_handler.c \
           ../common/message/message.c
 
 # Object files (in build directory)

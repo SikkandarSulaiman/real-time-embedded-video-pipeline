@@ -5,6 +5,7 @@
 #include "message_router.h"
 #include "shared_buffers.h"
 #include "message.h"
+#include "gpio_handler.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -21,24 +22,10 @@
 #define SPI_COM_SPEED                       (16000000U)
 #define SPI_BITS_PER_WORD                   (8U)
 
-/* SPI GPIO Configuration */
-#define SPI_RX_AVAILABLE_PIN_WPI            3           /* Pin 15 (WPi 3) - Input: monitors STM32 PB14 */
-#define SPI_TX_READY_PIN_WPI                11          /* Pin 26 (WPi 11) - Output: signals STM32 PD13 */
-#define SPI_SIGNAL_LOW                      0
-#define SPI_SIGNAL_HIGH                     1
-
-/* RX configuration structure */
-typedef struct {
-    uint8_t requested_task;     /* Task that requested RX */
-    uint32_t payload_field;     /* Expected payload field value */
-    bool enabled;               /* RX enabled flag */
-} rx_config_t;
-
 /* SPI channel private data */
 typedef struct {
     spi_config_t config;
     int fd;
-    rx_config_t rx_config;      /* RX configuration */
 
     /* Task queue for this channel (receives commands from coordinator/main) */
     msg_queue_t task_queue;
@@ -57,53 +44,6 @@ static spi_channel_priv_t spi_priv = {
 };
 
 static uint8_t spi_placehold_buffer[4*1024U];
-
-/* GPIO ISR for slave ready signal */
-static void spi_rx_available_edge_isr(void) {
-    spi_channel_priv_t *priv = &spi_priv;
-
-    if (!priv->rx_config.enabled || !priv->task_queue) {
-        return;
-    }
-
-    /* Create PARAM_EXEC_RECV message to trigger reception in worker thread */
-    MSG_T recv_msg = msg_create_internal(
-        spi_priv.rx_config.requested_task,
-        TASK_SPI_CHANNEL,
-        CMD_EXEC,
-        PARAM_EXEC_RECV
-    );
-    recv_msg.val1_u32 = priv->rx_config.payload_field;
-    recv_msg.p2 = 1;  /* First chunk */
-
-    /* Post to task queue (non-blocking from ISR context) */
-    msg_queue_put(priv->task_queue, &recv_msg, PRIO_HIGH, 0);
-
-    /* Disable ISR until re-armed by PARAM_EXEC_EXPECT_RECV */
-    priv->rx_config.enabled = false;
-}
-
-static uint64_t monotonic_us(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ((uint64_t)ts.tv_sec * 1000000ULL) + (uint64_t)(ts.tv_nsec / 1000ULL);
-}
-
-/* Wait for STM32 slave to assert ready signal */
-static int spi_wait_for_rx_available(void) {
-
-    LOG_DEBUG("Starting slave wait");
-    uint64_t start_us = monotonic_us();
-    uint64_t elapsed_us = 0U;
-    int pin_low = 0;
-    while (!pin_low) {
-        usleep(1);
-        elapsed_us = monotonic_us() - start_us;
-        pin_low = (digitalRead(SPI_RX_AVAILABLE_PIN_WPI) == SPI_SIGNAL_LOW);
-    }
-    LOG_DEBUG("Slave RDY detected after %llu us", (unsigned long long)elapsed_us);
-    return 0;
-}
 
 static int spi_channel_open(void) {
     spi_channel_priv_t *priv = &spi_priv;
@@ -139,23 +79,10 @@ static int spi_channel_open(void) {
         return -1;
     }
 
-    /* Setup GPIO for handshake signal */
-    if (wiringPiSetup() == -1) {
-        LOG_ERROR("Failed to initialize wiringPi");
-        close(priv->fd);
-        return -1;
-    }
+    /* Setup GPIO for TX ready signal (wiringPi already initialized in spi_channel_init) */
+    pinMode(SPI_CTRL_TX_READY_PIN_WPI, OUTPUT);
+    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);  /* Idle state HIGH */
 
-    pinMode(SPI_RX_AVAILABLE_PIN_WPI, INPUT);
-    pinMode(SPI_TX_READY_PIN_WPI, OUTPUT);
-    digitalWrite(SPI_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);  /* Idle state HIGH */
-
-    if (wiringPiISR(SPI_RX_AVAILABLE_PIN_WPI, INT_EDGE_FALLING, &spi_rx_available_edge_isr) == -1) {
-        LOG_ERROR("Failed to setup GPIO ISR");
-        close(priv->fd);
-        return -1;
-    }
-    LOG_INFO("SPI: GPIO handshake enabled on pin %d", SPI_RX_AVAILABLE_PIN_WPI);
     LOG_INFO("SPI channel opened: %s @ %u Hz", priv->config.device, max_speed);
     return 0;
 }
@@ -204,11 +131,8 @@ static int spi_channel_recv(uint8_t *data, uint32_t max_len, uint32_t *out_len, 
 
     if (!data || !out_len || max_len == 0) return -1;
 
-    /* Wait for slave ready */
-    if (spi_wait_for_rx_available() < 0) {
-        return -1;
-    }
-
+    /* GPIO interrupt already fired, data is ready - no need to poll */
+    
     /* Prepare SPI transfer */
     uint8_t *tx_buf = spi_placehold_buffer;
 
@@ -246,6 +170,13 @@ int spi_channel_setup(const spi_config_t *config) {
 
 /* Initialize SPI channel (setup + start workers) - synchronous */
 int spi_channel_init(const spi_config_t *config) {
+    /* Initialize wiringPi FIRST - needed by GPIO handler */
+    if (wiringPiSetup() == -1) {
+        LOG_ERROR("Failed to initialize wiringPi");
+        return -1;
+    }
+    LOG_DEBUG("wiringPi initialized");
+    
     if (spi_channel_setup(config) != 0) {
         LOG_ERROR("SPI: Failed to setup channel");
         return -1;
@@ -275,15 +206,6 @@ static void handle_exec(MSG_T *msg) {
             msg->ack = (spi_channel_close() == 0) ? 1 : -1;
             break;
 
-        case PARAM_EXEC_EXPECT_RECV:
-            /* Configure RX expectation */
-            LOG_DEBUG("SPI worker: EXPECT_RECV command");
-            spi_priv.rx_config.requested_task = msg->src_task;
-            spi_priv.rx_config.payload_field = msg->val1_u32;
-            spi_priv.rx_config.enabled = true;
-            msg->ack = 1;
-            break;
-
         case PARAM_EXEC_SEND:
         msg->ack = -1; 
         uint8_t buffer_index = msg->shared_buf.index;
@@ -294,16 +216,42 @@ static void handle_exec(MSG_T *msg) {
                 LOG_DEBUG("SPI worker: sending %u bytes from shared buffer %u", buffer_size, buffer_index);
 
                 /* Signal STM32 that Radio has data ready */
-                digitalWrite(SPI_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
+                digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
                 usleep(100);  /* Hold signal for STM32 to detect edge */
-                spi_wait_for_rx_available();
                 int rc = spi_channel_send(buffer_addr, sizeof(MSG_T), 0);
-                digitalWrite(SPI_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
+                digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
 
                 msg->ack = (rc == 0) ? 1 : -1;
                 LOG_DEBUG("SPI worker: SEND completed with ack=%d", msg->ack);
             } else {
                 LOG_ERROR("SPI worker: invalid send buffer or payload");
+            }
+            break;
+        
+        case PARAM_EXEC_SEND_QUEUE:
+            /* Dequeue from external_tx_queue and send via SPI */
+            LOG_DEBUG("SPI worker: SEND_QUEUE command");
+            msg->ack = -1;
+            {
+                extern msg_queue_t g_external_tx_queue;
+                MSG_T tx_msg = {0};
+                uint8_t tx_prio = 0;
+                
+                /* Dequeue message to send */
+                if (msg_queue_get(g_external_tx_queue, &tx_msg, &tx_prio, 0) == 0) {
+                    /* Signal STM32 that Radio has control data ready */
+                    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
+                    usleep(100);  /* Hold signal for STM32 to detect edge */
+                    
+                    int rc = spi_channel_send((uint8_t*)&tx_msg, sizeof(MSG_T), 0);
+                    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
+                    
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    LOG_DEBUG("SPI worker: SEND_QUEUE completed, ack=%d", msg->ack);
+                } else {
+                    LOG_WARN("SPI worker: SEND_QUEUE - no message in queue");
+                    msg->ack = -1;
+                }
             }
             break;
 
@@ -327,6 +275,34 @@ static void handle_exec(MSG_T *msg) {
                     int rc = spi_channel_recv(buffer_addr, req_len, &out_len, 0);
                     msg->ack = (rc == 0) ? 1 : -1;
                     msg->p2 = (uint16_t)out_len;
+                }
+            }
+            break;
+        
+        case PARAM_EXEC_RECV_QUEUE:
+            /* Receive control message from WCEPCB and enqueue to external_rx_queue */
+            LOG_DEBUG("SPI worker: RECV_QUEUE command (GPIO triggered)");
+            msg->ack = -1;
+            {
+                extern msg_queue_t g_external_rx_queue;
+                MSG_T rx_msg = {0};
+                uint32_t out_len = 0;
+                
+                /* Receive directly into rx_msg */
+                int rc = spi_channel_recv((uint8_t*)&rx_msg, sizeof(MSG_T), &out_len, 0);
+                
+                if (rc == 0 && out_len == sizeof(MSG_T)) {
+                    /* Enqueue to external_rx_queue for CFC to process */
+                    if (msg_queue_put(g_external_rx_queue, &rx_msg, PRIO_NORMAL, 100) == 0) {
+                        LOG_DEBUG("SPI worker: Control message received and queued (msg_id=0x%08X)", rx_msg.msg_id);
+                        msg->ack = 1;  /* Success - will be routed back to CFC */
+                    } else {
+                        LOG_ERROR("SPI worker: Failed to enqueue to external_rx_queue (queue full?)");
+                        msg->ack = -1;
+                    }
+                } else {
+                    LOG_ERROR("SPI worker: RECV_QUEUE failed (rc=%d, len=%u)", rc, out_len);
+                    msg->ack = -1;
                 }
             }
             break;

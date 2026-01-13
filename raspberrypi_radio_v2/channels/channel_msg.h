@@ -2,8 +2,8 @@
 #define CHANNEL_MSG_H
 
 #include "channel_api.h"
-#include "../utils/msg_queue.h"
-#include "../../common/message/message.h"
+#include "msg_queue.h"
+#include "message.h"
 #include <pthread.h>
 
 /* Channel worker interface - channels process messages asynchronously */

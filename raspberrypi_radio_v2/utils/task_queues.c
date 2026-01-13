@@ -1,6 +1,6 @@
 #include "task_queues.h"
-#include "../utils/msg_queue.h"
-#include "../utils/log.h"
+#include "msg_queue.h"
+#include "log.h"
 #include "message.h"
 
 /* Global task message queues */
@@ -9,6 +9,10 @@ msg_queue_t g_image_flow_task_queue = NULL;
 msg_queue_t g_control_flow_task_queue = NULL;
 msg_queue_t g_spi_channel_task_queue = NULL;
 msg_queue_t g_tcp_channel_task_queue = NULL;
+
+/* External message queues for control flow */
+msg_queue_t g_external_rx_queue = NULL;  /* Messages from WCEPCB */
+msg_queue_t g_external_tx_queue = NULL;  /* Messages to WCEPCB */
 
 /* Initialize all task message queues */
 int task_queues_init(void) {
@@ -45,6 +49,19 @@ int task_queues_init(void) {
         goto cleanup;
     }
     
+    /* Create external message queues for control flow (8 slots) */
+    g_external_rx_queue = msg_queue_new(8, sizeof(MSG_T));
+    if (!g_external_rx_queue) {
+        LOG_ERROR("Failed to create external RX queue");
+        goto cleanup;
+    }
+    
+    g_external_tx_queue = msg_queue_new(8, sizeof(MSG_T));
+    if (!g_external_tx_queue) {
+        LOG_ERROR("Failed to create external TX queue");
+        goto cleanup;
+    }
+    
     LOG_INFO("Task message queues initialized successfully");
     return 0;
 
@@ -54,6 +71,8 @@ cleanup:
     if (g_control_flow_task_queue) msg_queue_delete(g_control_flow_task_queue);
     if (g_spi_channel_task_queue) msg_queue_delete(g_spi_channel_task_queue);
     if (g_tcp_channel_task_queue) msg_queue_delete(g_tcp_channel_task_queue);
+    if (g_external_rx_queue) msg_queue_delete(g_external_rx_queue);
+    if (g_external_tx_queue) msg_queue_delete(g_external_tx_queue);
     return -1;
 }
 
@@ -81,6 +100,14 @@ void task_queues_cleanup(void) {
         msg_queue_delete(g_tcp_channel_task_queue);
         g_tcp_channel_task_queue = NULL;
     }
+    if (g_external_rx_queue) {
+        msg_queue_delete(g_external_rx_queue);
+        g_external_rx_queue = NULL;
+    }
+    if (g_external_tx_queue) {
+        msg_queue_delete(g_external_tx_queue);
+        g_external_tx_queue = NULL;
+    }
     
     LOG_INFO("Task message queues cleaned up");
 }
@@ -97,7 +124,7 @@ msg_queue_t get_task_queue_by_id(uint8_t task_id) {
         case TASK_SPI_CHANNEL:
             return g_spi_channel_task_queue;
         case TASK_TCP_CHANNEL:
-        return g_tcp_channel_task_queue;
+            return g_tcp_channel_task_queue;
     default:
         return NULL;
     }

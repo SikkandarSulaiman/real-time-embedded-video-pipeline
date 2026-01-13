@@ -5,7 +5,22 @@
 #include "message.h"
 #include <string.h>
 #include <time.h>
+#include <sys/time.h>
 #include <sys/sysinfo.h>
+
+#define UPTIME_REQUEST_INTERVAL_MS   60000.0F
+
+/* External message handler state */
+typedef struct {
+    bool started;              /* Handler activated */
+    bool wcepcb_connected;     /* PING ACK received */
+    bool ping_sent;            /* Waiting for PING response */
+    time_t ping_send_time;     /* When PING was sent */
+    uint32_t test_msg_counter; /* Message counter */
+    struct timespec last_test_msg_time; /* Last message timestamp (ms precision) */
+} external_msg_handler_state_t;
+
+static external_msg_handler_state_t handler_state = {0};
 
 /* Forward declaration for connection state update */
 extern void set_wcepcb_connected(bool connected);
@@ -40,7 +55,7 @@ int process_external_msg(MSG_T *ext_msg)
     /* Check if this is a PING response (ack != 0) */
     if (ext_msg->msg_id == MSG_RADIO_WCEPCB_PING && ext_msg->ack > 0) {
         LOG_INFO(">>> WCEPCB CONNECTED - PING acknowledged <<<");
-        set_wcepcb_connected(true);
+        handler_state.wcepcb_connected = true;
         return 1;  /* Handled, request next control message */
     }
     
@@ -76,6 +91,12 @@ int process_external_msg(MSG_T *ext_msg)
     if (ext_msg->type == TYPE_CONTENT_DELIVERY ||
         ext_msg->msg_id == MSG_WCEPCB_RADIO_EXEC_IMAGE_READY) {
         
+        /* Gate image processing until WCEPCB connection established */
+        if (!handler_state.wcepcb_connected) {
+            LOG_WARN("EXT_MSG: Dropping IMAGE_READY (not connected yet)");
+            return 1;
+        }
+        
         LOG_DEBUG("EXT_MSG: IMAGE_READY %d bytes, forwarding to IFC", ext_msg->val1_u32);
         
         /* Generate internal FRAME_PASS message for IFC */
@@ -98,4 +119,193 @@ int process_external_msg(MSG_T *ext_msg)
     /* Unknown or unhandled message type */
     LOG_DEBUG("EXT_MSG: Unhandled message type, requesting next");
     return 1;  /* Request next control message */
+}
+
+/**
+ * Handle external RX queue processing
+ * Dequeues message from external_rx_queue and processes it
+ */
+int handle_external_rx_queue(void) {
+    extern msg_queue_t g_external_rx_queue;
+    extern msg_queue_t g_external_tx_queue;
+    extern msg_queue_t g_spi_channel_task_queue;
+    
+    MSG_T ext_msg = {0};
+    uint8_t ext_prio = 0;
+    
+    /* Dequeue from external_rx_queue */
+    if (msg_queue_get(g_external_rx_queue, &ext_msg, &ext_prio, 0) != 0) {
+        LOG_WARN("EXT_MSG: RX queue empty");
+        return 0;  /* Queue empty */
+    }
+    
+    if (!is_valid_msg(&ext_msg)) {
+        LOG_WARN("EXT_MSG: Invalid message dequeued");
+        return -1;
+    }
+    
+    LOG_DEBUG("EXT_MSG: Processing msg_id=0x%08X", ext_msg.msg_id);
+    
+    /* Process external message */
+    int result = process_external_msg(&ext_msg);
+    
+    if (result == 2) {
+        /* Response needs to be sent back */
+        
+        /* Gate responses until WCEPCB connection established (except PING responses) */
+        if (!handler_state.wcepcb_connected && ext_msg.msg_id != MSG_RADIO_WCEPCB_PING) {
+            LOG_WARN("EXT_MSG: Dropping response (not connected yet)");
+            return 1;
+        }
+        
+        LOG_DEBUG("EXT_MSG: Sending response via external_tx_queue");
+        
+        if (msg_queue_put(g_external_tx_queue, &ext_msg, PRIO_NORMAL, 100) == 0) {
+            /* Trigger SPI to send response */
+            MSG_T tx_req;
+            msg_init(&tx_req);
+            tx_req.src_task = TASK_CONTROL_FLOW_COORD;
+            tx_req.dest_task = TASK_SPI_CHANNEL;
+            tx_req.cmd = CMD_EXEC;
+            tx_req.param = PARAM_EXEC_SEND_QUEUE;
+            msg_queue_put(g_spi_channel_task_queue, &tx_req, PRIO_NORMAL, 100);
+            return 2;  /* Response queued */
+        } else {
+            LOG_ERROR("EXT_MSG: Failed to enqueue response");
+            return -1;
+        }
+    }
+    
+    /* For result == 0 or 1, no response needed */
+    return 1;  /* Message processed */
+}
+
+/**
+ * Initialize external message handler state
+ */
+void external_msg_handler_init(void) {
+    memset(&handler_state, 0, sizeof(handler_state));
+    clock_gettime(CLOCK_MONOTONIC, &handler_state.last_test_msg_time);
+    LOG_INFO("External message handler initialized");
+}
+
+/**
+ * Set started state for external message handler
+ */
+void external_msg_handler_set_started(bool started) {
+    handler_state.started = started;
+    if (started) {
+        LOG_INFO("External message handler started - beginning PING cycle");
+    }
+}
+
+/**
+ * Send PING message to WCEPCB
+ */
+static void send_ping_message(void) {
+    extern msg_queue_t g_external_tx_queue;
+    extern msg_queue_t g_spi_channel_task_queue;
+    
+    /* Create PING message */
+    MSG_T ping_msg;
+    msg_init(&ping_msg);
+    ping_msg.msg_id = MSG_RADIO_WCEPCB_PING;
+    ping_msg.ack = 0;  /* Request, not response */
+    
+    /* Enqueue to external_tx_queue */
+    if (msg_queue_put(g_external_tx_queue, &ping_msg, PRIO_NORMAL, 100) == 0) {
+        /* Trigger SPI channel to send from queue */
+        MSG_T req;
+        msg_init(&req);
+        req.src_task = TASK_CONTROL_FLOW_COORD;
+        req.dest_task = TASK_SPI_CHANNEL;
+        req.cmd = CMD_EXEC;
+        req.param = PARAM_EXEC_SEND_QUEUE;
+        
+        if (msg_queue_put(g_spi_channel_task_queue, &req, PRIO_NORMAL, 100) == 0) {
+            LOG_INFO("EXT_MSG: Sent PING to check WCEPCB availability 0x%08X", MSG_RADIO_WCEPCB_PING);
+        } else {
+            LOG_ERROR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for PING");
+        }
+    } else {
+        LOG_ERROR("EXT_MSG: Failed to enqueue PING to external_tx_queue");
+    }
+}
+
+/**
+ * Periodic task to handle PING/UPTIME message cycle
+ */
+void external_msg_handler_periodic_task(void) {
+    external_msg_handler_state_t *state = &handler_state;
+    time_t now_sec = time(NULL);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    extern msg_queue_t g_external_tx_queue;
+    extern msg_queue_t g_spi_channel_task_queue;
+    
+    /* Don't send anything until handler is started */
+    if (!state->started) {
+        return;
+    }
+    
+    /* If not connected, handle PING cycle */
+    if (!state->wcepcb_connected) {
+        /* Check if we're waiting for PING response */
+        if (state->ping_sent) {
+            /* Check for 2-second timeout */
+            if (difftime(now_sec, state->ping_send_time) >= 2) {
+                // LOG_WARN("PING timeout (2s), retrying...");
+                // state->ping_sent = false;  /* Reset to allow retry */
+            } else {
+                /* Still waiting for response, don't send yet */
+                return;
+            }
+        }
+        
+        /* Send PING if not already waiting */
+        if (!state->ping_sent) {
+            send_ping_message();
+            state->ping_sent = true;
+            state->ping_send_time = now_sec;
+        }
+        return;
+    }
+    
+    /* Connected - send GET_UPTIME every 100ms */
+    /* Calculate elapsed time in milliseconds */
+    long elapsed_ms = (now.tv_sec - state->last_test_msg_time.tv_sec) * 1000L +
+                      (now.tv_nsec - state->last_test_msg_time.tv_nsec) / 1000000L;
+    
+    if (elapsed_ms < (long)UPTIME_REQUEST_INTERVAL_MS) {
+        /* Not yet time for next message */
+        return;
+    }
+    
+    state->last_test_msg_time = now;
+    
+    /* Create GET_UPTIME message */
+    MSG_T get_uptime_msg;
+    msg_init(&get_uptime_msg);
+    get_uptime_msg.msg_id = MSG_RADIO_WCEPCB_GET_UPTIME;
+    get_uptime_msg.ack = 0;  /* Request, not response */
+    get_uptime_msg.val1_u32 = state->test_msg_counter++;
+    
+    /* Enqueue to external_tx_queue */
+    if (msg_queue_put(g_external_tx_queue, &get_uptime_msg, PRIO_NORMAL, 100) == 0) {
+        /* Trigger SPI channel to send from queue */
+        MSG_T req;
+        msg_init(&req);
+        req.src_task = TASK_CONTROL_FLOW_COORD;
+        req.dest_task = TASK_SPI_CHANNEL;
+        req.cmd = CMD_EXEC;
+        req.param = PARAM_EXEC_SEND_QUEUE;
+        
+        if (msg_queue_put(g_spi_channel_task_queue, &req, PRIO_NORMAL, 100) == 0) {
+            LOG_INFO("EXT_MSG: Put GET_UPTIME request #%u", get_uptime_msg.val1_u32);
+        } else {
+            LOG_ERROR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for GET_UPTIME");
+        }
+    } else {
+        LOG_ERROR("EXT_MSG: Failed to enqueue GET_UPTIME to external_tx_queue");
+    }
 }

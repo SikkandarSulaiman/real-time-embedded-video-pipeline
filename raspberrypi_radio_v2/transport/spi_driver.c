@@ -1,5 +1,5 @@
 #include "spi_driver.h"
-#include "../utils/log.h"
+#include "log.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>

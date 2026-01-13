@@ -1,7 +1,7 @@
 #ifndef MESSAGE_ROUTER_H
 #define MESSAGE_ROUTER_H
 
-#include "../common/message/message.h"
+#include "message.h"
 
 /**
  * @brief Route a message based on ack field.

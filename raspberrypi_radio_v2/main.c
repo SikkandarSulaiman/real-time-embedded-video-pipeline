@@ -2,6 +2,7 @@
 #include "coordinators.h"
 #include "control_flow_coordinator.h"
 #include "image_flow_coordinator.h"
+#include "gpio_handler.h"
 #include "spi_channel.h"
 #include "tcp_channel.h"
 #include "log.h"
@@ -16,7 +17,7 @@
 #include <string.h>
 
 /* Configuration Macros */
-#define LOG_LEVEL               LOG_LEVEL_DEBUG
+#define LOG_LEVEL               LOG_LEVEL_INFO
 
 /* Global application state */
 volatile bool g_app_running = true;
@@ -64,13 +65,8 @@ int main(int argc, char **argv) {
         LOG_ERROR("Failed to initialize task queues");
         return EXIT_FAILURE;
     }
-    
-    /* Stage 1 (Synchronous): Initialize all coordinators and channels */
-    LOG_INFO("========================================");
-    LOG_INFO("  Stage 1: Initializing subsystems");
-    LOG_INFO("========================================");
-    
-    /* Initialize coordinators - creates threads immediately */
+
+    /* Stage 1: Initialize coordinators - creates threads immediately */
     if (control_flow_coordinator.init() != 0) {
         LOG_ERROR("Failed to initialize control flow coordinator");
         task_queues_cleanup();
@@ -87,6 +83,13 @@ int main(int argc, char **argv) {
     spi_config_t spi_config = SPI_DEFAULT_CONFIG;
     if (spi_channel_init(&spi_config) != 0) {
         LOG_ERROR("Failed to initialize SPI channel");
+        task_queues_cleanup();
+        return EXIT_FAILURE;
+    }
+    
+    /* Initialize GPIO handler AFTER SPI (wiringPi must be initialized first) */
+    if (gpio_ctrl_frame_handler_init() != 0) {
+        LOG_ERROR("Failed to initialize GPIO handler for control frames");
         task_queues_cleanup();
         return EXIT_FAILURE;
     }
