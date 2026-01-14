@@ -80,8 +80,8 @@ static int spi_channel_open(void) {
     }
 
     /* Setup GPIO for TX ready signal (wiringPi already initialized in spi_channel_init) */
-    pinMode(SPI_CTRL_TX_READY_PIN_WPI, OUTPUT);
-    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);  /* Idle state HIGH */
+    pinMode(SPI_CTRL_FRAME_TX_READY_PIN_WPI, OUTPUT);
+    digitalWrite(SPI_CTRL_FRAME_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);  /* Idle state HIGH */
 
     LOG_INFO("SPI channel opened: %s @ %u Hz", priv->config.device, max_speed);
     return 0;
@@ -216,10 +216,10 @@ static void handle_exec(MSG_T *msg) {
                 LOG_DEBUG("SPI worker: sending %u bytes from shared buffer %u", buffer_size, buffer_index);
 
                 /* Signal STM32 that Radio has data ready */
-                digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
+                digitalWrite(SPI_CTRL_FRAME_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
                 usleep(100);  /* Hold signal for STM32 to detect edge */
                 int rc = spi_channel_send(buffer_addr, sizeof(MSG_T), 0);
-                digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
+                digitalWrite(SPI_CTRL_FRAME_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
 
                 msg->ack = (rc == 0) ? 1 : -1;
                 LOG_DEBUG("SPI worker: SEND completed with ack=%d", msg->ack);
@@ -240,11 +240,11 @@ static void handle_exec(MSG_T *msg) {
                 /* Dequeue message to send */
                 if (msg_queue_get(g_external_tx_queue, &tx_msg, &tx_prio, 0) == 0) {
                     /* Signal STM32 that Radio has control data ready */
-                    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
+                    digitalWrite(SPI_CTRL_FRAME_TX_READY_PIN_WPI, SPI_SIGNAL_LOW);
                     usleep(100);  /* Hold signal for STM32 to detect edge */
                     
                     int rc = spi_channel_send((uint8_t*)&tx_msg, sizeof(MSG_T), 0);
-                    digitalWrite(SPI_CTRL_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
+                    digitalWrite(SPI_CTRL_FRAME_TX_READY_PIN_WPI, SPI_SIGNAL_HIGH);
                     
                     msg->ack = (rc == 0) ? 1 : -1;
                     LOG_DEBUG("SPI worker: SEND_QUEUE completed, ack=%d", msg->ack);

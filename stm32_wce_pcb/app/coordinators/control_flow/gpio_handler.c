@@ -14,6 +14,9 @@ extern osMessageQueueId_t spi_channel_queue;
  */
 void ctrl_frame_rx_available_isr(void)
 {
+    static uint32_t isr_count = 0;
+    isr_count++;
+    
     if (spi_channel_queue == NULL) {
         return;
     }
@@ -25,10 +28,12 @@ void ctrl_frame_rx_available_isr(void)
     recv_msg.dest_task = TASK_SPI_CHANNEL;
     recv_msg.cmd = CMD_EXEC;
     recv_msg.param = PARAM_EXEC_RECV_QUEUE;
-    recv_msg.priority = PRIO_HIGH;
+    recv_msg.priority = PRIO_NORMAL;
 
     /* Queue message from ISR context */
-    osMessageQueuePut(spi_channel_queue, &recv_msg, recv_msg.priority, 0);
+    osMessageQueuePut(spi_channel_queue, &recv_msg, PRIO_NORMAL, 0);
+    
+    uprintf("%s:%d, GPIO ISR: Control frame interrupt #%lu\r\n", __FILE__, __LINE__, isr_count);
 }
 
 /**

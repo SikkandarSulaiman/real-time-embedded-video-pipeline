@@ -20,10 +20,6 @@
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
 osMessageQueueId_t spi_channel_queue = NULL;
 
-/* Macro for SPI signal control */
-#define SPI_CTRL_TX_READY_PIN_LOW()   HAL_GPIO_WritePin(SPI_CTRL_TX_READY_PORT, SPI_CTRL_TX_READY_PIN, SPI_SIGNAL_LOW)
-#define SPI_CTRL_TX_READY_PIN_HIGH()  HAL_GPIO_WritePin(SPI_CTRL_TX_READY_PORT, SPI_CTRL_TX_READY_PIN, SPI_SIGNAL_HIGH)
-
 static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
 #if SPI_TX_MODE == 1
@@ -60,9 +56,9 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
 
     if (Size == 16)
     {
-        SPI_CTRL_TX_READY_PIN_LOW();
+        SPI_CTRL_PIN_READY();
         ret = HAL_SPI_Transmit(hspi, pData, Size, HAL_MAX_DELAY);
-        SPI_CTRL_TX_READY_PIN_HIGH();
+        SPI_CTRL_PIN_RELEASE();
         return ret;
     }
 
@@ -73,15 +69,15 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     msg.val1_u32 = Size;
 
     delay_us(SPI_CHUNK_WAIT_TIME_US);
-    SPI_CTRL_TX_READY_PIN_LOW();
+    SPI_CTRL_PIN_READY();
     ret = HAL_SPI_Transmit(hspi, (uint8_t*)&msg, sizeof(MSG_T), HAL_MAX_DELAY);
-    SPI_CTRL_TX_READY_PIN_HIGH();
+    SPI_CTRL_PIN_RELEASE();
 
     /* Transmit entire frame continuously without chunking */
     delay_us(SPI_CHUNK_WAIT_TIME_US);
-    SPI_CTRL_TX_READY_PIN_LOW();
+    SPI_IMG_PIN_READY();
     ret = HAL_SPI_Transmit_Wrapper(hspi, pData, Size, HAL_MAX_DELAY);
-    SPI_CTRL_TX_READY_PIN_HIGH();
+    SPI_IMG_PIN_RELEASE();
 
     return ret;
 }
@@ -97,7 +93,7 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     /* PD13 - Radio TX Ready signal - delegate to gpio_handler */
-    if (GPIO_Pin == CTRL_FRAME_RX_AVAILABLE_PIN) {
+    if (GPIO_Pin == SPI_CTRL_FRAME_RX_READY_PIN) {
         ctrl_frame_rx_available_isr();
     }
 }
@@ -122,7 +118,7 @@ static void handle_exec_cmd(MSG_T *msg)
                 
                 uprintf("%s:%d, SPI: Transmitting control message msg_id=0x%08X\r\n", __FILE__, __LINE__, ctrl_msg.msg_id);
                 
-                SPI_CTRL_TX_READY_PIN_LOW();
+                SPI_CTRL_PIN_READY();
                 if (HAL_SPI_Transmit(&hspi2, (uint8_t*)&ctrl_msg, sizeof(MSG_T), HAL_MAX_DELAY) == HAL_OK) {
                     msg->ack = 1;
                     uprintf("%s:%d, SPI: Control TX successful\r\n", __FILE__, __LINE__);
@@ -130,7 +126,7 @@ static void handle_exec_cmd(MSG_T *msg)
                     uprintf("%s:%d, SPI: Control TX failed\r\n", __FILE__, __LINE__);
                     msg->ack = -1;
                 }
-                SPI_CTRL_TX_READY_PIN_HIGH();
+                SPI_CTRL_PIN_RELEASE();
             }
             break;
 
@@ -142,9 +138,9 @@ static void handle_exec_cmd(MSG_T *msg)
                 
                 uprintf("%s:%d, SPI: RECV_QUEUE triggered by GPIO interrupt\r\n", __FILE__, __LINE__);
                 
-                SPI_CTRL_TX_READY_PIN_LOW();
+                SPI_CTRL_PIN_READY();
                 if (HAL_SPI_Receive(&hspi2, (uint8_t*)&ctrl_msg, sizeof(MSG_T), HAL_MAX_DELAY) == HAL_OK) {
-                    SPI_CTRL_TX_READY_PIN_HIGH();
+                    SPI_CTRL_PIN_RELEASE();
                     
                     ctrl_msg.origin = ORIGIN_EXTERNAL;
                     print_msg_decoded(&ctrl_msg);
@@ -158,7 +154,7 @@ static void handle_exec_cmd(MSG_T *msg)
                         msg->ack = -1;
                     }
                 } else {
-                    SPI_CTRL_TX_READY_PIN_HIGH();
+                    SPI_CTRL_PIN_RELEASE();
                     uprintf("%s:%d, SPI: Control RX failed\r\n", __FILE__, __LINE__);
                     msg->ack = -1;
                 }

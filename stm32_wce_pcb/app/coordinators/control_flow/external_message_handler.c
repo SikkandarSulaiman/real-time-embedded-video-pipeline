@@ -50,13 +50,18 @@ int process_external_msg(MSG_T *ext_msg)
     
     /* Check if this is a MSG_RADIO_WCEPCB_GET_UPTIME request (ack == 0) */
     if (ext_msg->msg_id == MSG_RADIO_WCEPCB_GET_UPTIME && ext_msg->ack == 0) {
-        uprintf("%s:%d, EXT_MSG: GET_UPTIME request from Radio\r\n", __FILE__, __LINE__);
+        static uint32_t uptime_req_count = 0;
+        uptime_req_count++;
+        
+        /* Log every 10th request to avoid spam */
+        if (uptime_req_count % 10 == 0) {
+            uprintf("%s:%d, EXT_MSG: GET_UPTIME request #%lu from Radio\r\n", __FILE__, __LINE__, uptime_req_count);
+        }
         
         /* Set response data */
         ext_msg->val1_u32 = HAL_GetTick();
         ext_msg->ack = 1;  /* Mark as response */
-        
-        uprintf("%s:%d, EXT_MSG: Responding with uptime %lu ms\r\n", __FILE__, __LINE__, ext_msg->val1_u32);
+        ext_msg->priority = PRIO_HIGH;  /* High priority to ensure delivery during image transmission */
         
         /* Return 2 to indicate response needs to be sent */
         return 2;
@@ -74,6 +79,30 @@ int process_external_msg(MSG_T *ext_msg)
                 __FILE__, __LINE__, hours, minutes, seconds, uptime_ms);
         
         return 1;  /* Handled */
+    }
+    
+    /* Check if this is a STREAM_ON request from RADIO */
+    if (ext_msg->msg_id == MSG_RADIO_WCEPCB_EXEC_STREAM_ON && ext_msg->ack == 0) {
+        uprintf("%s:%d, EXT_MSG: STREAM_ON received from Radio - Enabling IFC pipeline\r\n", __FILE__, __LINE__);
+        
+        /* Send CMD_START to IFC to enable image capture pipeline */
+        extern osMessageQueueId_t ifc_msg_queue;
+        MSG_T start_msg;
+        msg_init(&start_msg);
+        start_msg.src_task = TASK_CONTROL_FLOW_COORD;
+        start_msg.dest_task = TASK_IMAGE_FLOW_COORD;
+        start_msg.cmd = CMD_START;
+        start_msg.param = PARAM_NONE;
+        
+        if (osMessageQueuePut(ifc_msg_queue, &start_msg, PRIO_NORMAL, 100) == osOK) {
+            uprintf("%s:%d, EXT_MSG: IFC CMD_START sent successfully\r\n", __FILE__, __LINE__);
+            ext_msg->ack = 1;  /* Acknowledge STREAM_ON */
+            return 2;  /* Send acknowledgment back to Radio */
+        } else {
+            uprintf("%s:%d, EXT_MSG: Failed to send CMD_START to IFC\r\n", __FILE__, __LINE__);
+            ext_msg->ack = -1;
+            return 2;
+        }
     }
     
     /* Unknown or unhandled message type */
@@ -118,7 +147,10 @@ int handle_external_rx_queue(void) {
         
         uprintf("%s:%d, EXT_MSG: Sending response via external_tx_queue\r\n", __FILE__, __LINE__);
         
-        if (osMessageQueuePut(external_tx_queue, &ext_msg, PRIO_NORMAL, 100) == osOK) {
+        /* Use priority from message (GET_UPTIME uses PRIO_HIGH) */
+        uint32_t msg_priority = (ext_msg.priority != 0) ? ext_msg.priority : PRIO_NORMAL;
+        
+        if (osMessageQueuePut(external_tx_queue, &ext_msg, msg_priority, 100) == osOK) {
             /* Trigger SPI to send response */
             MSG_T tx_req;
             msg_init(&tx_req);
@@ -126,6 +158,7 @@ int handle_external_rx_queue(void) {
             tx_req.dest_task = TASK_SPI_CHANNEL;
             tx_req.cmd = CMD_EXEC;
             tx_req.param = PARAM_EXEC_SEND_QUEUE;
+            tx_req.priority = PRIO_NORMAL;  /* Normal priority for consistent FIFO ordering */
             osMessageQueuePut(spi_channel_queue, &tx_req, PRIO_NORMAL, 100);
             return 2;  /* Response queued */
         } else {

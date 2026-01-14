@@ -57,11 +57,13 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define SPI_MASTER_READY_Pin GPIO_PIN_13
-#define SPI_MASTER_READY_GPIO_Port GPIOD
-#define SPI_MASTER_READY_EXTI_IRQn EXTI15_10_IRQn
-#define SPI_SLAVE_READY_Pin GPIO_PIN_5
-#define SPI_SLAVE_READY_GPIO_Port GPIOA
+#define SPI_CTRL_FRAME_RX_READY_Pin GPIO_PIN_13
+#define SPI_CTRL_FRAME_RX_READY_GPIO_Port GPIOD
+#define SPI_CTRL_FRAME_RX_READY_EXTI_IRQn EXTI15_10_IRQn
+#define SPI_IMG_FRAME_TX_READY_Pin GPIO_PIN_12
+#define SPI_IMG_FRAME_TX_READY_GPIO_Port GPIOD
+#define SPI_CTRL_FRAME_TX_READY_Pin GPIO_PIN_5
+#define SPI_CTRL_FRAME_TX_READY_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 

@@ -56,7 +56,7 @@ int task_queues_init(void) {
         goto cleanup;
     }
     
-    g_external_tx_queue = msg_queue_new(8, sizeof(MSG_T));
+    g_external_tx_queue = msg_queue_new(16, sizeof(MSG_T));
     if (!g_external_tx_queue) {
         LOG_ERROR("Failed to create external TX queue");
         goto cleanup;

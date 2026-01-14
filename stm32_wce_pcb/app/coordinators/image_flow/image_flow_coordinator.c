@@ -18,6 +18,7 @@ static uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
 static uint32_t cycle_num = 0;
 static uint32_t expected_flags = 0;
 static uint32_t cycle_start = 0;
+static bool pipeline_running = false;  /* Pipeline enabled flag */
 
 static void Camera_Init_Sequence(void)
 {
@@ -145,30 +146,37 @@ void ImageFlowCoordinator(void *argument)
     MSG_T msg;
     uint32_t flags;
 
-    osThreadExit();
-
     ifc_event_flags = osEventFlagsNew(NULL);
     Camera_Init_Sequence();
-    uprintf("%s:%d, Pipeline skipped\r\n", __FILE__, __LINE__);
-
-    /* Start first pipeline cycle */
-    drive_pipeline();
+    uprintf("%s:%d, IFC thread started - waiting for CMD_START\r\n", __FILE__, __LINE__);
     
     while (1) {
         /* Wait for completion messages from worker threads */
         if (osMessageQueueGet(ifc_msg_queue, &msg, NULL, osWaitForever) == osOK) {
             switch (msg.cmd) {
                 case CMD_INIT:
+                    uprintf("%s:%d, IFC: INIT\r\n", __FILE__, __LINE__);
                 break;
 
                 case CMD_START:
+                    if (!pipeline_running) {
+                        uprintf("%s:%d, IFC: START - Activating image pipeline\r\n", __FILE__, __LINE__);
+                        pipeline_running = true;
+                        cycle_num = 0;
+                        /* Start first pipeline cycle */
+                        drive_pipeline();
+                    }
                 break;
 
                 case CMD_STOP:
+                    uprintf("%s:%d, IFC: STOP - Deactivating pipeline\r\n", __FILE__, __LINE__);
+                    pipeline_running = false;
                 break;
 
                 case CMD_EXEC:
-                handle_exec_cmd(&msg);
+                    if (pipeline_running) {
+                        handle_exec_cmd(&msg);
+                    }
                 break;
 
                 default:
@@ -176,14 +184,16 @@ void ImageFlowCoordinator(void *argument)
             }
             
             /* Check if all expected tasks for current cycle are done */
-            flags = osEventFlagsGet(ifc_event_flags);
-            if ((flags & expected_flags) == expected_flags) {
+            if (pipeline_running) {
+                flags = osEventFlagsGet(ifc_event_flags);
+                if ((flags & expected_flags) == expected_flags) {
 
-                uint32_t cycle_time = HAL_GetTick() - cycle_start;
-                uprintf("+++ Frame %lu time: %lums !!!\r\n", cycle_num, cycle_time);
+                    uint32_t cycle_time = HAL_GetTick() - cycle_start;
+                    uprintf("+++ Frame %lu time: %lums !!!\r\n", cycle_num, cycle_time);
 
-                cycle_num++;
-                drive_pipeline();
+                    cycle_num++;
+                    drive_pipeline();
+                }
             }
         }
     }

@@ -44,6 +44,21 @@ static void handle_exec(MSG_T *msg) {
                 LOG_ERROR("CFC: SEND_QUEUE failed");
             }
             break;
+
+        case PARAM_EXEC_IMAGE_READY:
+            /* Mark this msg internal since this msg need not be acked/returned */
+            LOG_DEBUG("CFC: IMAGE_READY received from IFC");
+            msg->origin = ORIGIN_INTERNAL;
+            msg->src_task = TASK_IMAGE_FLOW_COORD;
+            msg->dest_task = TASK_IMAGE_FLOW_COORD;
+            msg->priority = PRIO_VERY_HIGH;
+            route_message(msg);
+            break;
+        
+        case PARAM_EXEC_FRAME_PASS:
+            /* FRAME_PASS completion acknowledgment from IFC - ignore */
+            LOG_DEBUG("CFC: FRAME_PASS ack received from IFC (ack=%d)", msg->ack);
+            break;
             
         default:
             LOG_WARN("CFC: unhandled exec param 0x%02X", msg->param);

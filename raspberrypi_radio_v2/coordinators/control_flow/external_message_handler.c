@@ -15,6 +15,7 @@ typedef struct {
     bool started;              /* Handler activated */
     bool wcepcb_connected;     /* PING ACK received */
     bool ping_sent;            /* Waiting for PING response */
+    bool stream_on_sent;       /* STREAM_ON sent to WCEPCB */
     time_t ping_send_time;     /* When PING was sent */
     uint32_t test_msg_counter; /* Message counter */
     struct timespec last_test_msg_time; /* Last message timestamp (ms precision) */
@@ -87,6 +88,16 @@ int process_external_msg(MSG_T *ext_msg)
         return 1;  /* Handled, request next control message */
     }
     
+    /* Check if this is a STREAM_ON acknowledgment (ack != 0) */
+    if (ext_msg->msg_id == MSG_RADIO_WCEPCB_EXEC_STREAM_ON && ext_msg->ack != 0) {
+        if (ext_msg->ack > 0) {
+            LOG_INFO(">>> STREAM_ON ACKNOWLEDGED - WCEPCB IFC pipeline activated <<<");
+        } else {
+            LOG_ERROR("EXT_MSG: STREAM_ON failed on WCEPCB side (ack=%d)", ext_msg->ack);
+        }
+        return 1;  /* Handled */
+    }
+    
     /* Check for content delivery / IMAGE_READY messages */
     if (ext_msg->type == TYPE_CONTENT_DELIVERY ||
         ext_msg->msg_id == MSG_WCEPCB_RADIO_EXEC_IMAGE_READY) {
@@ -99,19 +110,19 @@ int process_external_msg(MSG_T *ext_msg)
         
         LOG_DEBUG("EXT_MSG: IMAGE_READY %d bytes, forwarding to IFC", ext_msg->val1_u32);
         
-        /* Generate internal FRAME_PASS message for IFC */
-        MSG_T frame_pass = msg_create_internal_ex(
+        /* Forward IMAGE_READY message to IFC to prepare for image reception */
+        MSG_T image_ready = msg_create_internal_ex(
             TASK_CONTROL_FLOW_COORD, 
             TASK_IMAGE_FLOW_COORD,
             CMD_EXEC, 
-            PARAM_EXEC_FRAME_PASS,
-            PRIO_NORMAL,
+            PARAM_EXEC_IMAGE_READY,
+            PRIO_HIGH,
             TYPE_CONTENT_DELIVERY
         );
-        frame_pass.val1_u32 = ext_msg->val1_u32;  /* Pass frame size */
-        frame_pass.p2 = ext_msg->p2;  /* Pass any additional data */
+        image_ready.val1_u32 = ext_msg->val1_u32;  /* Pass frame size */
+        image_ready.p2 = ext_msg->p2;  /* Pass any additional data */
         
-        msg_queue_put(g_image_flow_task_queue, &frame_pass, PRIO_NORMAL, 100);
+        msg_queue_put(g_image_flow_task_queue, &image_ready, PRIO_HIGH, 100);
         
         return 0;  /* Don't request next - wait for IFC to ACK FRAME_PASS */
     }
@@ -271,6 +282,38 @@ void external_msg_handler_periodic_task(void) {
         return;
     }
     
+    /* Connected but haven't sent STREAM_ON yet */
+    if (!state->stream_on_sent) {
+        LOG_INFO("EXT_MSG: Sending STREAM_ON to activate WCEPCB IFC pipeline");
+        
+        /* Create STREAM_ON message */
+        MSG_T stream_on_msg;
+        msg_init(&stream_on_msg);
+        stream_on_msg.msg_id = MSG_RADIO_WCEPCB_EXEC_STREAM_ON;
+        stream_on_msg.ack = 0;  /* Request, not response */
+
+        /* Enqueue to external_tx_queue */
+        if (msg_queue_put(g_external_tx_queue, &stream_on_msg, PRIO_NORMAL, 100) == 0) {
+            /* Trigger SPI channel to send */
+            MSG_T req;
+            msg_init(&req);
+            req.src_task = TASK_CONTROL_FLOW_COORD;
+            req.dest_task = TASK_SPI_CHANNEL;
+            req.cmd = CMD_EXEC;
+            req.param = PARAM_EXEC_SEND_QUEUE;
+            
+            if (msg_queue_put(g_spi_channel_task_queue, &req, PRIO_NORMAL, 100) == 0) {
+                LOG_INFO("EXT_MSG: STREAM_ON sent to WCEPCB (msg_id=0x%08X)", stream_on_msg.msg_id);
+                state->stream_on_sent = true;
+            } else {
+                LOG_ERROR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for STREAM_ON");
+            }
+        } else {
+            LOG_ERROR("EXT_MSG: Failed to enqueue STREAM_ON");
+        }
+        return;
+    }
+    
     /* Connected - send GET_UPTIME every 100ms */
     /* Calculate elapsed time in milliseconds */
     long elapsed_ms = (now.tv_sec - state->last_test_msg_time.tv_sec) * 1000L +
@@ -289,9 +332,10 @@ void external_msg_handler_periodic_task(void) {
     get_uptime_msg.msg_id = MSG_RADIO_WCEPCB_GET_UPTIME;
     get_uptime_msg.ack = 0;  /* Request, not response */
     get_uptime_msg.val1_u32 = state->test_msg_counter++;
+    get_uptime_msg.priority = PRIO_HIGH;  /* High priority to ensure delivery during image transmission */
     
-    /* Enqueue to external_tx_queue */
-    if (msg_queue_put(g_external_tx_queue, &get_uptime_msg, PRIO_NORMAL, 100) == 0) {
+    /* Enqueue to external_tx_queue with high priority */
+    if (msg_queue_put(g_external_tx_queue, &get_uptime_msg, PRIO_HIGH, 100) == 0) {
         /* Trigger SPI channel to send from queue */
         MSG_T req;
         msg_init(&req);

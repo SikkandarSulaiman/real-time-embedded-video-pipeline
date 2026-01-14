@@ -22,7 +22,7 @@ int route_message(MSG_PTR msg) {
         return -1;
     }
 
-    if (msg->scope == SCOPE_PRIVATE) {
+    if (msg->origin == ORIGIN_INTERNAL) {
         uint8_t target_id = (msg->ack == 0) ? msg->dest_task : msg->src_task;
         msg_queue_t q = get_task_queue_by_id(target_id);
         if (!q) {

@@ -15,7 +15,7 @@
 #include <errno.h>
 #include <pthread.h>
 
-#define TEMPORARILY_DISABLE_TCP
+// #define TEMPORARILY_DISABLE_TCP
 
 /* TCP channel state */
 typedef struct {
