@@ -1,141 +1,182 @@
+/**
+ * Control Flow Coordinator for nRF/Zephyr
+ * Migrated from Raspberry Pi radio_v2
+ * Handles control messages and external message routing
+ */
+
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <string.h>
 #include "coordinators.h"
+#include "external_message_handler.h"
+#include "../utils/message_router.h"
 #include "message.h"
+#include <stdbool.h>
+#include <string.h>
 
-LOG_MODULE_REGISTER(control_flow_coordinator, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(control_flow_coord, LOG_LEVEL_DBG);
 
-K_MSGQ_DEFINE(cmd_controller_q, sizeof(struct app_command), 8, 4);
+/* Thread stack size */
+#define CFC_THREAD_STACK_SIZE 2560
+#define CFC_THREAD_PRIORITY 5
 
-static const struct channel *rx_channels[2];
-static const struct channel *tx_channels[2];
+/* Message queues */
+#define QUEUE_SIZE 32
+#define MSG_SIZE sizeof(MSG_T)
 
-static const struct channel *pc_tx_channel(void)
-{
-	return tx_channels[0];
+/* Control Flow Coordinator task queue */
+K_MSGQ_DEFINE(control_flow_task_queue, MSG_SIZE, QUEUE_SIZE, 4);
+
+/* External message queues (for SPI control messages) */
+K_MSGQ_DEFINE(external_rx_queue, MSG_SIZE, QUEUE_SIZE, 4);
+K_MSGQ_DEFINE(external_tx_queue, MSG_SIZE, QUEUE_SIZE, 4);
+
+/* SPI channel queue (forward declared - defined in spi_channel.c) */
+extern struct k_msgq spi_channel_queue;
+
+/* Thread control */
+static struct k_thread cfc_thread_data;
+static K_THREAD_STACK_DEFINE(cfc_thread_stack, CFC_THREAD_STACK_SIZE);
+static bool cfc_running = false;
+
+
+
+/**
+ * Handle CMD_EXEC operations
+ */
+static void handle_exec(MSG_T *msg) {
+    if (!msg) return;
+    
+    switch (msg->param) {
+        case PARAM_EXEC_RECV_QUEUE:
+            /* GPIO interrupt triggered - external message in external_rx_queue */
+            LOG_DBG("CFC: RECV_QUEUE notification from SPI");
+            if (msg->ack > 0) {
+                /* SPI successfully received and queued message */
+                handle_external_rx_queue();
+            } else {
+                LOG_ERR("CFC: SPI RECV_QUEUE failed");
+            }
+            break;
+        
+        case PARAM_EXEC_SEND_QUEUE:
+            /* Handle SEND_QUEUE acknowledgment from SPI */
+            if (msg->ack > 0) {
+                LOG_DBG("CFC: SEND_QUEUE completed successfully");
+            } else {
+                LOG_ERR("CFC: SEND_QUEUE failed");
+            }
+            break;
+
+        case PARAM_EXEC_IMAGE_READY:
+            /* Mark this msg internal since this msg need not be acked/returned */
+            LOG_DBG("CFC: IMAGE_READY received from IFC");
+            msg->origin = ORIGIN_INTERNAL;
+            msg->src_task = TASK_IMAGE_FLOW_COORD;
+            msg->dest_task = TASK_IMAGE_FLOW_COORD;
+            msg->priority = PRIO_VERY_HIGH;
+            route_message(msg);
+            break;
+        
+        case PARAM_EXEC_FRAME_PASS:
+            /* FRAME_PASS completion acknowledgment from IFC */
+            LOG_DBG("CFC: FRAME_PASS ack received from IFC (ack=%d)", msg->ack);
+            break;
+            
+        default:
+            LOG_WRN("CFC: unhandled exec param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
 }
 
-static void on_channel_cmd_rx(enum channel_kind src,
-			      const uint8_t *data,
-			      uint16_t len,
-			      void *user)
-{
-	ARG_UNUSED(user);
-	struct app_command cmd = {0};
-	cmd.src = src;
-	cmd.type = APP_CMD_CUSTOM;
-	cmd.len = (len > sizeof(cmd.payload)) ? sizeof(cmd.payload) : len;
-	if (cmd.len > 0 && data) {
-		memcpy(cmd.payload, data, cmd.len);
-	}
-	if (k_msgq_put(&cmd_controller_q, &cmd, K_NO_WAIT) != 0) {
-		LOG_WRN("cmd queue full, dropping");
-	}
+/**
+ * Control flow coordinator thread - message pump
+ */
+static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
+    ARG_UNUSED(arg1);
+    ARG_UNUSED(arg2);
+    ARG_UNUSED(arg3);
+    
+    MSG_T msg;
+    
+    LOG_INF("CFC: Control flow coordinator thread started");
+    
+    /* Initialize external message handler */
+    external_msg_handler_init();
+    
+    LOG_INF("CFC: Thread ready, waiting for messages...");
+    
+    while (cfc_running) {
+        /* Wait for message with timeout (100ms for periodic task) */
+        int ret = k_msgq_get(&control_flow_task_queue, &msg, K_MSEC(100));
+        
+        if (ret != 0) {
+            /* Timeout - no message received */
+            /* Call periodic task for PING/UPTIME cycle */
+            external_msg_handler_periodic_task();
+            continue;
+        }
+        
+        /* Process message based on cmd */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DBG("CFC: INIT");
+                msg.ack = 1;
+                break;
+                
+            case CMD_START:
+                LOG_INF("CFC: START - Beginning PING handshake with WCEPCB...");
+                msg.ack = 1;
+                break;
+                
+            case CMD_STOP:
+                LOG_INF("CFC: STOP");
+                cfc_running = false;  /* Exit thread loop */
+                msg.ack = 1;
+                break;
+                
+            case CMD_EXEC:
+                handle_exec(&msg);
+                break;
+                
+            default:
+                LOG_WRN("CFC: unhandled cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
+                break;
+        }
+        
+        /* Route response if needed */
+        /* Only route if CFC is NOT the originator (responses to CFC's requests stay here) */
+        if (msg.ack != 0 && msg.src_task != TASK_CONTROL_FLOW_COORD) {
+            route_message(&msg);
+        }
+    }
+    
+    LOG_INF("CFC: Control flow coordinator thread stopped");
 }
 
-static void command_controller_thread(void *, void *, void *)
-{
-	struct app_command cmd;
-
-	for (;;) {
-		k_msgq_get(&cmd_controller_q, &cmd, K_FOREVER);
-		LOG_DBG("cmd: src=%d type=%d len=%u", cmd.src, cmd.type, cmd.len);
-		if (cmd.type == APP_CMD_INTERNAL_RSSI) {
-			const struct channel *pc_tx = pc_tx_channel();
-			if (pc_tx && pc_tx->ops && pc_tx->ops->send && (pc_tx->caps & CAP_CMD_TX)) {
-				struct chan_msg msg = {
-					.buf = cmd.payload,
-					.len = cmd.len,
-					.payload_type = CH_PAYLOAD_CMD,
-					.priority = MSG_PRIO_HIGH,
-					.send_done = NULL,
-					.send_cb = NULL,
-					.user_data = NULL,
-				};
-				atomic_set(&msg.status, CHAN_MSG_PENDING);
-
-				pc_tx->ops->send(pc_tx->ctx, &msg);
-			}
-			continue;
-		}
-
-		/* Enable capture on any received command */
-		image_flow_coordinator.enable_capture(true);
-		/* Forward to all TX channels except the origin */
-		for (int i = 0; i < 2; i++) {
-			const struct channel *tx = tx_channels[i];
-			if (!tx || !tx->ops || !tx->ops->send || !(tx->caps & CAP_CMD_TX)) {
-				continue;
-			}
-			if (tx->kind == cmd.src) {
-				continue;
-			}
-			struct chan_msg msg = {
-				.buf = cmd.payload,
-				.len = cmd.len,
-				.payload_type = CH_PAYLOAD_CMD,
-				.priority = 0x80,
-				.send_done = NULL,
-				.send_cb = NULL,
-				.user_data = NULL,
-			};
-			atomic_set(&msg.status, CHAN_MSG_PENDING);
-
-			tx->ops->send(tx->ctx, &msg);
-		}
-	}
+/**
+ * Initialize control flow coordinator
+ */
+int control_flow_coordinator_init(void) {
+    cfc_running = true;
+    
+    /* Create thread */
+    k_thread_create(&cfc_thread_data, cfc_thread_stack,
+                    K_THREAD_STACK_SIZEOF(cfc_thread_stack),
+                    control_flow_coordinator_thread,
+                    NULL, NULL, NULL,
+                    CFC_THREAD_PRIORITY, 0, K_NO_WAIT);
+    
+    k_thread_name_set(&cfc_thread_data, "control_flow");
+    
+    LOG_INF("CFC: Control flow coordinator initialized");
+    return 0;
 }
 
-static int command_controller_init(void)
-{
-	return 0;
-}
-
-static int command_controller_set_rx_channels(const struct channel *rx0, const struct channel *rx1)
-{
-	rx_channels[0] = rx0;
-	rx_channels[1] = rx1;
-	for (int i = 0; i < 2; i++) {
-		const struct channel *c = rx_channels[i];
-		if (c && (c->caps & CAP_CMD_RX) && c->ops->register_cmd_rx) {
-			c->ops->register_cmd_rx(c->ctx, on_channel_cmd_rx, NULL);
-		}
-	}
-	return 0;
-}
-
-static int command_controller_set_tx_channels(const struct channel *tx0, const struct channel *tx1)
-{
-	tx_channels[0] = tx0;
-	tx_channels[1] = tx1;
-	return 0;
-}
-
-const struct control_flow_coordinator_ops control_flow_coordinator = {
-	.init = command_controller_init,
-	.set_tx_channels = command_controller_set_tx_channels,
-	.set_rx_channels = command_controller_set_rx_channels,
-};
-
-K_THREAD_DEFINE(control_flow_thread_id, 2048, command_controller_thread,
-		NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
-
-int control_flow_coordinator_post_rssi(int8_t rssi_dbm)
-{
-	struct app_command cmd = {0};
-	MSG_T msg;
-
-	msg_init(&msg);
-	msg.msg_id = MSG_NOTIFY_RSSI;
-	msg.priority = MSG_PRIO_HIGH;
-	msg.val_s8 = rssi_dbm;
-
-	cmd.src = CH_BLE;
-	cmd.type = APP_CMD_INTERNAL_RSSI;
-	cmd.len = sizeof(MSG_T);
-	memcpy(cmd.payload, &msg, sizeof(MSG_T));
-
-	return k_msgq_put(&cmd_controller_q, &cmd, K_NO_WAIT);
+/**
+ * Get CFC task queue (for other modules to send messages)
+ */
+struct k_msgq* control_flow_coordinator_get_queue(void) {
+    return &control_flow_task_queue;
 }

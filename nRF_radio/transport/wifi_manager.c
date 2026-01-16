@@ -43,6 +43,20 @@ static void net_event_handler(struct net_mgmt_event_callback *cb,
 
 int wifi_manager_request_up(void)
 {
+	/* Get WiFi interface and wait for it to be ready */
+	struct net_if *iface = net_if_get_first_wifi();
+	if (!iface) {
+		LOG_ERR("No WiFi interface");
+		return -ENODEV;
+	}
+	
+	/* Bring up interface if not already up */
+	if (!net_if_is_up(iface)) {
+		LOG_INF("Bringing WiFi interface up...");
+		net_if_up(iface);
+		k_sleep(K_MSEC(500));  /* Wait for interface to initialize */
+	}
+	
 	/* Use static credentials from prj.conf */
 	struct wifi_connect_req_params cnx_params = {0};
 	cnx_params.ssid = CONFIG_WIFI_CREDENTIALS_STATIC_SSID;
@@ -50,18 +64,12 @@ int wifi_manager_request_up(void)
 	cnx_params.psk = CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD;
 	cnx_params.psk_length = strlen(CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD);
 	cnx_params.channel = WIFI_CHANNEL_ANY;
-	cnx_params.band = WIFI_FREQ_BAND_5_GHZ;  /* Request 5GHz band */
-	cnx_params.security = WIFI_SECURITY_TYPE_PSK;
-	cnx_params.mfp = WIFI_MFP_OPTIONAL;
+	cnx_params.band = WIFI_FREQ_BAND_UNKNOWN;  /* Auto-select 2.4GHz or 5GHz */
+	cnx_params.security = WIFI_SECURITY_TYPE_PSK;  /* WPA2-PSK */
+	cnx_params.mfp = WIFI_MFP_DISABLE;  /* Disable MFP for compatibility */
 	cnx_params.timeout = SYS_FOREVER_MS;
 
-	LOG_INF("Connecting to WiFi: SSID=%s (5GHz band)", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
-
-	struct net_if *iface = net_if_get_first_wifi();
-	if (!iface) {
-		LOG_ERR("No WiFi interface");
-		return -ENODEV;
-	}
+	LOG_INF("Connecting to WiFi: SSID=%s", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
 
 	int err = net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &cnx_params, sizeof(cnx_params));
 	if (err) {

@@ -1,13 +1,21 @@
+/**
+ * TCP Channel for nRF/Zephyr
+ * Migrated from Raspberry Pi radio_v2
+ * Handles TCP communication with receiver (Python)
+ */
+
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/socket.h>
+#include "message.h"
+#include "shared_buffers.h"
+#include "../utils/message_router.h"
 #include <string.h>
 #include <errno.h>
-#include <fcntl.h>
-#include "channel_api.h"
 
-LOG_MODULE_REGISTER(tcp_channel, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(tcp_channel, LOG_LEVEL_DBG);
 
+/* TCP Configuration */
 #ifndef CONFIG_APP_TCP_SERVER_IP
 #define CONFIG_APP_TCP_SERVER_IP "192.168.1.100"
 #endif
@@ -15,222 +23,286 @@ LOG_MODULE_REGISTER(tcp_channel, LOG_LEVEL_INF);
 #define CONFIG_APP_TCP_SERVER_PORT 60010
 #endif
 
-#define TCP_RX_BUF_SIZE 256
+/* Thread configuration */
+#define TCP_THREAD_STACK_SIZE 3072
+#define TCP_THREAD_PRIORITY 8
 
-struct tcp_channel_state {
-	struct k_msgq *q;
-	channel_cmd_rx_cb_t rx_cb;
-	void *rx_user;
-	int sock_fd;
-	atomic_t enabled;
+/* Message queue */
+#define QUEUE_SIZE 64
+#define MSG_SIZE sizeof(MSG_T)
+
+K_MSGQ_DEFINE(tcp_channel_queue, MSG_SIZE, QUEUE_SIZE, 4);
+
+/* External queues */
+extern struct k_msgq control_flow_task_queue;
+extern struct k_msgq image_flow_task_queue;
+
+/* TCP channel state */
+typedef struct {
+    int socket_fd;
+    char server_ip[64];
+    uint16_t server_port;
+    bool connected;
+    bool auto_reconnect;
+} tcp_channel_state_t;
+
+static tcp_channel_state_t tcp_state = {
+    .socket_fd = -1,
+    .connected = false,
+    .auto_reconnect = true,
 };
 
-K_MSGQ_DEFINE(tcp_chan_q, sizeof(struct chan_msg), 64, 4);
-static struct tcp_channel_state tcp_state = {
-	.q = &tcp_chan_q,
-	.rx_cb = NULL,
-	.rx_user = NULL,
-	.sock_fd = -1,
-	.enabled = ATOMIC_INIT(0),
-};
+/* Thread control */
+static struct k_thread tcp_thread_data;
+static K_THREAD_STACK_DEFINE(tcp_thread_stack, TCP_THREAD_STACK_SIZE);
+static bool tcp_running = false;
 
-int tcp_channel_set_enabled(bool enable)
-{
-	atomic_set(&tcp_state.enabled, enable ? 1 : 0);
-	if (!enable && tcp_state.sock_fd >= 0) {
-		close(tcp_state.sock_fd);
-		tcp_state.sock_fd = -1;
-	}
-	return 0;
+
+
+/**
+ * Connect to TCP server
+ */
+static int tcp_connect_internal(void) {
+    struct sockaddr_in server_addr;
+    
+    if (tcp_state.connected) {
+        return 0;
+    }
+    
+    tcp_state.socket_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tcp_state.socket_fd < 0) {
+        LOG_ERR("TCP: Failed to create socket: %d", errno);
+        return -1;
+    }
+    
+    memset(&server_addr, 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_port = htons(tcp_state.server_port);
+    
+    if (zsock_inet_pton(AF_INET, tcp_state.server_ip, &server_addr.sin_addr) <= 0) {
+        LOG_ERR("TCP: Invalid server address: %s", tcp_state.server_ip);
+        close(tcp_state.socket_fd);
+        tcp_state.socket_fd = -1;
+        return -1;
+    }
+    
+    LOG_INF("TCP: Connecting to %s:%u...", tcp_state.server_ip, tcp_state.server_port);
+    
+    if (connect(tcp_state.socket_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+        LOG_ERR("TCP: Failed to connect to server: %d", errno);
+        close(tcp_state.socket_fd);
+        tcp_state.socket_fd = -1;
+        return -1;
+    }
+    
+    tcp_state.connected = true;
+    LOG_INF("TCP: Connected successfully");
+    return 0;
 }
 
-bool tcp_channel_is_connected(void)
-{
-	return tcp_state.sock_fd >= 0;
+/**
+ * Send data via TCP
+ */
+static int tcp_send(const uint8_t *data, uint32_t len) {
+    if (!tcp_state.connected) {
+        if (tcp_state.auto_reconnect) {
+            if (tcp_connect_internal() < 0) {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+    }
+    
+    /* Send data */
+    uint32_t total_sent = 0;
+    while (total_sent < len) {
+        ssize_t sent = send(tcp_state.socket_fd, data + total_sent, len - total_sent, 0);
+        if (sent <= 0) {
+            LOG_ERR("TCP: Failed to send data: %d", errno);
+            tcp_state.connected = false;
+            close(tcp_state.socket_fd);
+            tcp_state.socket_fd = -1;
+            return -1;
+        }
+        total_sent += sent;
+    }
+    
+    return 0;
 }
 
-void tcp_channel_set_rx_enabled(bool enable)
-{
-	if (!enable && tcp_state.sock_fd >= 0) {
-		shutdown(tcp_state.sock_fd, SHUT_RD);
-	}
+/**
+ * Handle CMD_EXEC operations
+ */
+static void handle_exec(MSG_T *msg) {
+    if (!msg) return;
+    
+    switch (msg->param) {
+        case PARAM_EXEC_OPEN:
+            LOG_DBG("TCP: OPEN command");
+            msg->ack = (tcp_connect_internal() == 0) ? 1 : -1;
+            break;
+            
+        case PARAM_EXEC_CLOSE:
+            LOG_DBG("TCP: CLOSE command");
+            if (tcp_state.socket_fd >= 0) {
+                close(tcp_state.socket_fd);
+                tcp_state.socket_fd = -1;
+            }
+            tcp_state.connected = false;
+            msg->ack = 1;
+            break;
+            
+        case PARAM_EXEC_SEND:
+            LOG_DBG("TCP: SEND command, len=%u", msg->p2);
+            msg->ack = -1;
+            {
+                uint32_t len = msg->p2;
+                const uint8_t *buffer_addr = NULL;
+                
+                if (len > 0) {
+                    if (len <= 4) {
+                        /* Small data (≤4 bytes) stored in payload field */
+                        buffer_addr = (const uint8_t *)&msg->payload[0];
+                        LOG_DBG("TCP: sending %u bytes from inline payload", len);
+                    } else {
+                        /* Large data uses shared buffer */
+                        buffer_addr = shared_buf_get((uint8_t)msg->val1_u32);
+                        if (!buffer_addr) {
+                            LOG_ERR("TCP: invalid send buffer id %u", msg->val1_u32);
+                            break;
+                        }
+                        LOG_DBG("TCP: sending %u bytes from shared buffer %u", len, msg->val1_u32);
+                    }
+                    
+                    int rc = tcp_send(buffer_addr, len);
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    msg->p2 = (uint16_t)len;
+                } else {
+                    LOG_ERR("TCP: invalid send len %u", len);
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_RECV:
+            LOG_DBG("TCP: RECV command");
+            msg->ack = -1;
+            LOG_WRN("TCP: RECV not implemented");
+            break;
+            
+        default:
+            LOG_WRN("TCP: unknown EXEC param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
 }
 
-int tcp_channel_connect(void)
-{
-	tcp_channel_set_enabled(true);
-	return 0;
+/**
+ * TCP worker thread - processes requests from message queue
+ */
+static void tcp_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
+    ARG_UNUSED(arg1);
+    ARG_UNUSED(arg2);
+    ARG_UNUSED(arg3);
+    
+    MSG_T msg;
+    
+    LOG_INF("TCP channel worker thread started");
+    
+    while (tcp_running) {
+        /* Wait for messages (500ms timeout) */
+        int ret = k_msgq_get(&tcp_channel_queue, &msg, K_MSEC(500));
+        
+        if (ret != 0) {
+            /* Timeout, continue */
+            continue;
+        }
+        
+        /* Handle message based on command */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DBG("TCP: INIT");
+                msg.ack = 1;
+                break;
+                
+            case CMD_START:
+                LOG_DBG("TCP: START");
+                msg.ack = 1;
+                break;
+                
+            case CMD_STOP:
+                LOG_DBG("TCP: STOP");
+                tcp_running = false;
+                msg.ack = 1;
+                break;
+                
+            case CMD_EXEC:
+                /* Delegate to handler function */
+                handle_exec(&msg);
+                break;
+                
+            default:
+                LOG_WRN("TCP: unsupported cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
+                break;
+        }
+        
+        /* Route response back to sender if this was a command from another task */
+        /* Only route if TCP is NOT the originator */
+        if (msg.ack != 0 && msg.src_task != TASK_TCP_CHANNEL) {
+            route_message(&msg);
+        }
+    }
+    
+    LOG_INF("TCP channel worker thread stopped");
 }
 
-/* Forward declaration */
-static int tcp_send_sync(struct tcp_channel_state *s, struct chan_msg *msg);
-
-static int tcp_send_async(void *ctx, struct chan_msg *msg)
-{
-	struct tcp_channel_state *s = ctx;
-	if (s->sock_fd < 0) {
-		return -ENOTCONN;
-	}
-	if (!msg || !msg->buf || msg->len == 0) {
-		return -EINVAL;
-	}
-	
-	/* Initialize status */
-	atomic_set(&msg->status, CHAN_MSG_PENDING);
-	
-	// return k_msgq_put(s->q, msg, K_NO_WAIT);
-	return tcp_send_sync(s, msg);
+/**
+ * Initialize TCP channel
+ */
+int tcp_channel_init(void) {
+    /* Setup server configuration */
+    strncpy(tcp_state.server_ip, CONFIG_APP_TCP_SERVER_IP, sizeof(tcp_state.server_ip) - 1);
+    tcp_state.server_ip[sizeof(tcp_state.server_ip) - 1] = '\0';
+    tcp_state.server_port = CONFIG_APP_TCP_SERVER_PORT;
+    
+    tcp_running = true;
+    
+    /* Create worker thread */
+    k_thread_create(&tcp_thread_data, tcp_thread_stack,
+                    K_THREAD_STACK_SIZEOF(tcp_thread_stack),
+                    tcp_channel_worker_thread,
+                    NULL, NULL, NULL,
+                    TCP_THREAD_PRIORITY, 0, K_NO_WAIT);
+    
+    k_thread_name_set(&tcp_thread_data, "tcp_channel");
+    
+    LOG_INF("TCP channel initialized for %s:%u", tcp_state.server_ip, tcp_state.server_port);
+    return 0;
 }
 
-static int tcp_send_sync(struct tcp_channel_state *s, struct chan_msg *msg)
-{
-	if (s->sock_fd < 0 || !msg || !msg->buf || msg->len == 0) {
-		return -EINVAL;
-	}
-
-	/* Mark message as sending */
-	atomic_set(&msg->status, CHAN_MSG_SENDING);
-	
-	/* Send all bytes (blocking socket) */
-	uint16_t total_sent = 0;
-	
-	while (total_sent < msg->len) {
-		ssize_t sent = send(s->sock_fd, msg->buf + total_sent, msg->len - total_sent, 0);
-
-		if (sent > 0) {
-			total_sent += sent;
-		} else if (sent == 0) {
-			/* Send returned 0, connection may be closing */
-			LOG_WRN("tcp send returned 0 at %d/%d bytes", 
-				total_sent, msg->len);
-			break;
-		} else {
-			/* Send error - close connection and update state */
-			LOG_ERR("tcp send failed at %d/%d bytes (%d)", 
-				total_sent, msg->len, errno);
-			close(s->sock_fd);
-			s->sock_fd = -1;  /* Update actual state, not copy */
-			break;
-		}
-	}
-	
-	/* Determine final status */
-	enum chan_msg_status final_status = CHAN_MSG_FAILED;
-	if (total_sent == msg->len) {
-		final_status = CHAN_MSG_COMPLETE;
-	}
-	
-	atomic_set(&msg->status, final_status);
-	
-	/* Signal completion via callback or semaphore */
-	if (msg->send_cb != NULL) {
-		msg->send_cb(msg, final_status);
-	}
-	if (msg->send_done != NULL) {
-		k_sem_give(msg->send_done);
-	}
-
-	return total_sent;
+/**
+ * Get TCP channel queue (for other modules to send messages)
+ */
+struct k_msgq* tcp_channel_get_queue(void) {
+    return &tcp_channel_queue;
 }
 
-static void tcp_register_cmd_rx(void *ctx, channel_cmd_rx_cb_t cb, void *user)
-{
-	struct tcp_channel_state *s = ctx;
-	s->rx_cb = cb;
-	s->rx_user = user;
+/**
+ * Check if TCP is connected
+ */
+bool tcp_channel_is_connected(void) {
+    return tcp_state.connected;
 }
 
-static int tcp_try_connect(struct tcp_channel_state *s)
-{
-	struct sockaddr_in server = {
-		.sin_family = AF_INET,
-		.sin_port = htons(CONFIG_APP_TCP_SERVER_PORT),
-	};
-	if (inet_pton(AF_INET, CONFIG_APP_TCP_SERVER_IP, &server.sin_addr) <= 0) {
-		LOG_ERR("tcp invalid server IP");
-		return -EINVAL;
-	}
-	
-	int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (fd < 0) {
-		LOG_ERR("tcp socket creation failed: %d", errno);
-		return -errno;
-	}
-	
-	/* Enable TCP_NODELAY to disable Nagle's algorithm for lower latency */
-	int flag = 1;
-	if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag)) < 0) {
-		LOG_WRN("Failed to set TCP_NODELAY: %d", errno);
-	}
-	
-	/* Attempt to connect */
-	if (connect(fd, (struct sockaddr *)&server, sizeof(server)) == 0) {
-		s->sock_fd = fd;
-		LOG_INF("tcp connected to %s:%d", 
-			CONFIG_APP_TCP_SERVER_IP, CONFIG_APP_TCP_SERVER_PORT);
-		return 0;
-	}
-	
-	LOG_DBG("tcp connect attempt failed (%d), will retry...", errno);
-	int err = -errno;
-	close(fd);
-	return err;
+/**
+ * Set TCP enabled/disabled
+ */
+int tcp_channel_set_enabled(bool enable) {
+    if (!enable && tcp_state.socket_fd >= 0) {
+        close(tcp_state.socket_fd);
+        tcp_state.socket_fd = -1;
+        tcp_state.connected = false;
+    }
+    return 0;
 }
-
-static void tcp_channel_thread(void *, void *, void *)
-{
-	struct chan_msg msg;
-#if 0
-	uint8_t rxbuf[TCP_RX_BUF_SIZE];
-#endif
-	for (;;) {
-		if (tcp_state.sock_fd < 0) {
-			if (tcp_try_connect(&tcp_state) < 0) {
-				k_sleep(K_MSEC(100));
-				continue;
-			}
-		}
-
-		while (k_msgq_get(tcp_state.q, &msg, K_NO_WAIT) == 0) {
-			tcp_send_sync(&tcp_state, &msg);
-		}
-
-		k_yield();
-
-#if 0
-		ssize_t r = recv(tcp_state.sock_fd, rxbuf, sizeof(rxbuf), MSG_DONTWAIT);
-		if (r > 0) {
-			if (tcp_state.rx_cb) {
-				tcp_state.rx_cb(CH_TCP, rxbuf, (uint16_t)r, tcp_state.rx_user);
-			}
-		} else if (r == 0) {
-			LOG_INF("tcp server closed connection");
-			close(tcp_state.sock_fd);
-			tcp_state.sock_fd = -1;
-		} else {
-			if (errno != EAGAIN && errno != EWOULDBLOCK) {
-				LOG_ERR("tcp recv failed (%d)", errno);
-				close(tcp_state.sock_fd);
-				tcp_state.sock_fd = -1;
-			}
-		}
-#endif
-
-	}
-}
-
-static const struct channel_ops tcp_ops = {
-	.send = tcp_send_async,
-	.read = NULL,
-	.register_cmd_rx = tcp_register_cmd_rx,
-};
-
-struct channel tcp_channel = {
-	.kind = CH_TCP,
-	.caps = CAP_IMG_TX | CAP_CMD_TX | CAP_CMD_RX,
-	.ops = &tcp_ops,
-	.ctx = &tcp_state,
-};
-
-K_THREAD_DEFINE(tcp_channel_thread_id, 2048, tcp_channel_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);

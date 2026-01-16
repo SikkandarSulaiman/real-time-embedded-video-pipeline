@@ -1,245 +1,392 @@
+/**
+ * SPI Channel for nRF/Zephyr
+ * Migrated from Raspberry Pi radio_v2
+ * Handles SPI communication with WCEPCB (STM32)
+ */
+
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/spi.h>
-#include <zephyr/sys/util.h>
-#include "channel_api.h"
+#include "message.h"
+#include "shared_buffers.h"
+#include "../utils/message_router.h"
+#include "../coordinators/control_flow/gpio_handler.h"
+#include <string.h>
 
-LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_DBG);
 
+/* SPI Configuration */
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
-#define SPI_FREQUENCY 8000000
-#define SPI_SLAVE 0
-#define SPI_DELAY 0
-#define MY_SPI_MASTER DEVICE_DT_GET(DT_NODELABEL(my_spi_master))
-#define MY_SPI_MASTER_CS_DT_SPEC SPI_CS_GPIOS_DT_SPEC_GET(DT_NODELABEL(stm32))
+#define SPI_FREQUENCY 16000000  /* 16 MHz */
+#define MY_SPI_MASTER DT_NODELABEL(my_spi_master)
 
-#define SPI_CMOS_HANDLE_CFG_INIT {  \
-	.frequency = SPI_FREQUENCY, \
-	.operation = SPI_OPERATION, \
-	.slave = SPI_SLAVE, \
-	.cs = { \
-		.gpio = MY_SPI_MASTER_CS_DT_SPEC,   \
-		.delay = SPI_DELAY, \
-	},  \
-}
+/* Thread configuration */
+#define SPI_THREAD_STACK_SIZE 2560
+#define SPI_THREAD_PRIORITY 7
 
-struct spi_channel_state {
-	struct k_msgq *q;
-	channel_cmd_rx_cb_t rx_cb;
-	void *rx_user;
-};
+/* Message queue */
+#define QUEUE_SIZE 32
+#define MSG_SIZE sizeof(MSG_T)
 
-struct spi_comm_cmd {
-	uint8_t *buf;
-	uint16_t len;
-	uint8_t read;
-	struct k_sem *notify_sem;
-};
+K_MSGQ_DEFINE(spi_channel_queue, MSG_SIZE, QUEUE_SIZE, 4);
 
+/* External queues (defined in control_flow_coordinator.c) */
+extern struct k_msgq external_rx_queue;
+extern struct k_msgq external_tx_queue;
+extern struct k_msgq control_flow_task_queue;
+extern struct k_msgq image_flow_task_queue;
+
+/* SPI channel state */
 typedef struct {
-	const struct device *spi_dev;
-	struct gpio_dt_spec slave_ready;
-	const struct spi_config spi_cfg;
-} app_spi_master_t;
+    const struct device *spi_dev;
+    struct spi_config spi_cfg;
+    struct gpio_dt_spec tx_ready_gpio;       /* P0.23: Radio signals STM32 TX ready (output) */
+    bool initialized;
+} spi_channel_state_t;
 
-K_MSGQ_DEFINE(spi_chan_q, sizeof(struct chan_msg), 8, 4);
-K_MSGQ_DEFINE(spi_comm_cmds, sizeof(struct spi_comm_cmd), 8, 4);
+static spi_channel_state_t spi_state = {0};
 
-static struct spi_channel_state spi_state = {
-	.q = &spi_chan_q,
-	.rx_cb = NULL,
-	.rx_user = NULL,
-};
+/* Thread control */
+static struct k_thread spi_thread_data;
+static K_THREAD_STACK_DEFINE(spi_thread_stack, SPI_THREAD_STACK_SIZE);
+static bool spi_running = false;
 
-static app_spi_master_t hspim = {
-	.spi_dev = DEVICE_DT_GET(DT_NODELABEL(my_spi_master)),
-	.slave_ready = GPIO_DT_SPEC_GET(DT_ALIAS(spisig), gpios),
-	.spi_cfg = SPI_CMOS_HANDLE_CFG_INIT,
-};
-
-static inline void wait_for_slave_ready(app_spi_master_t *p_spi_master)
-{
-	while (gpio_pin_get_dt(&p_spi_master->slave_ready)) {
-		k_sleep(K_USEC(10));
-	}
+/**
+ * Initialize SPI hardware
+ */
+static int spi_hw_init(void) {
+    spi_channel_state_t *state = &spi_state;
+    int ret;
+    
+    /* Get SPI device */
+    state->spi_dev = DEVICE_DT_GET(MY_SPI_MASTER);
+    if (!device_is_ready(state->spi_dev)) {
+        LOG_ERR("SPI device not ready");
+        return -1;
+    }
+    
+    /* Configure SPI */
+    state->spi_cfg.operation = SPI_OPERATION;
+    state->spi_cfg.frequency = SPI_FREQUENCY;
+    state->spi_cfg.slave = 0;
+    
+    /* Configure TX Ready GPIO (P0.23 output to STM32 PD13) */
+    state->tx_ready_gpio = (struct gpio_dt_spec)GPIO_DT_SPEC_GET(DT_NODELABEL(tx_ready_signal), gpios);
+    
+    if (!device_is_ready(state->tx_ready_gpio.port)) {
+        LOG_ERR("TX ready GPIO port not ready");
+        return -1;
+    }
+    
+    ret = gpio_pin_configure_dt(&state->tx_ready_gpio, GPIO_OUTPUT_INACTIVE);
+    if (ret < 0) {
+        LOG_ERR("Failed to configure TX ready GPIO: %d", ret);
+        return -1;
+    }
+    
+    gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Idle HIGH */
+    LOG_INF("TX ready signal configured on P0.%d", state->tx_ready_gpio.pin);
+    
+    /* Initialize GPIO interrupt handlers (managed separately) */
+    ret = gpio_ctrl_frame_handler_init();
+    if (ret < 0) {
+        LOG_ERR("Failed to initialize GPIO interrupt handlers: %d", ret);
+        return -1;
+    }
+    
+    state->initialized = true;
+    LOG_INF("SPI hardware initialized @ %u Hz", SPI_FREQUENCY);
+    return 0;
 }
 
-static int spi_init_internal(app_spi_master_t *p_spi_master)
-{
-	int ret;
-	struct gpio_dt_spec spi_ready = GPIO_DT_SPEC_GET(DT_ALIAS(spisig), gpios);
-
-	p_spi_master->spi_dev = DEVICE_DT_GET(DT_NODELABEL(my_spi_master));
-	if (!device_is_ready(p_spi_master->spi_dev)) {
-		LOG_ERR("SPI master device not ready!");
-		return -ENODEV;
-	}
-
-	p_spi_master->slave_ready = spi_ready;
-	if (!device_is_ready(p_spi_master->slave_ready.port)) {
-		LOG_ERR("SPI Ready pin's GPIO port not ready");
-		return -ENODEV;
-	}
-	ret = gpio_pin_configure_dt(&p_spi_master->slave_ready, GPIO_INPUT);
-	if (ret < 0) {
-		LOG_ERR("Failed to configure SPI Ready GPIO pin");
-		return ret;
-	}
-
-	LOG_DBG("SPI master initialized successfully");
-	return 0;
+/**
+ * Send data via SPI
+ */
+static int spi_send(const uint8_t *data, uint32_t len) {
+    spi_channel_state_t *state = &spi_state;
+    
+    if (!state->initialized || !data || len == 0) {
+        return -1;
+    }
+    
+    /* Small stack buffer for dummy RX data (we discard received data) */
+    uint8_t dummy_rx[16];
+    
+    struct spi_buf tx_buf = {
+        .buf = (void *)data,
+        .len = len
+    };
+    
+    struct spi_buf rx_buf = {
+        .buf = dummy_rx,
+        .len = sizeof(dummy_rx)  /* Only need small buffer, Zephyr handles the rest */
+    };
+    
+    const struct spi_buf_set tx_bufs = {
+        .buffers = &tx_buf,
+        .count = 1
+    };
+    
+    const struct spi_buf_set rx_bufs = {
+        .buffers = &rx_buf,
+        .count = 1
+    };
+    
+    /* Signal STM32 that data is ready (P0.23 LOW = data ready) */
+    gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* LOW = data ready */
+    k_usleep(100);  /* Hold signal for STM32 to detect edge */
+    
+    int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
+    
+    gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* HIGH = idle */
+    
+    if (ret < 0) {
+        LOG_ERR("SPI send failed: %d", ret);
+        return -1;
+    }
+    
+    return 0;
 }
 
-static int spi_read_internal(app_spi_master_t *h, uint8_t *rx_buf, uint32_t len)
-{
-	static uint8_t tx_dummy[4 * 1024U];
-	struct spi_buf tx_spi_buf = {.buf = tx_dummy, .len = len};
-	struct spi_buf_set tx_spi_buf_set = {.buffers = &tx_spi_buf, .count = 1U};
-	struct spi_buf rx_spi_buf = {.buf = rx_buf, .len = len};
-	struct spi_buf_set rx_spi_buf_set = {.buffers = &rx_spi_buf, .count = 1U};
-	const struct spi_config *cfg = &h->spi_cfg;
-
-	wait_for_slave_ready(h);
-	return spi_transceive(h->spi_dev, cfg, &tx_spi_buf_set, &rx_spi_buf_set);
+/**
+ * Receive data via SPI
+ */
+static int spi_recv(uint8_t *data, uint32_t len) {
+    spi_channel_state_t *state = &spi_state;
+    
+    if (!state->initialized || !data || len == 0) {
+        return -1;
+    }
+    
+    /* Use destination buffer for TX too - we're overwriting it anyway with RX data */
+    struct spi_buf tx_buf = {
+        .buf = data,
+        .len = len
+    };
+    
+    struct spi_buf rx_buf = {
+        .buf = data,
+        .len = len
+    };
+    
+    const struct spi_buf_set tx_bufs = {
+        .buffers = &tx_buf,
+        .count = 1
+    };
+    
+    const struct spi_buf_set rx_bufs = {
+        .buffers = &rx_buf,
+        .count = 1
+    };
+    
+    int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
+    
+    if (ret < 0) {
+        LOG_ERR("SPI recv failed: %d", ret);
+        return -1;
+    }
+    
+    return 0;
 }
 
-static int spi_write_internal(app_spi_master_t *h, uint8_t *tx_buf, uint32_t len)
-{
-	struct spi_buf tx_spi_buf = {.buf = tx_buf, .len = len};
-	struct spi_buf_set tx_spi_buf_set = {.buffers = &tx_spi_buf, .count = 1U};
-	const struct spi_config *cfg = &h->spi_cfg;
-
-	wait_for_slave_ready(h);
-	return spi_write(h->spi_dev, cfg, &tx_spi_buf_set);
+/**
+ * Handle CMD_EXEC operations
+ */
+static void handle_exec(MSG_T *msg) {
+    if (!msg) return;
+    
+    switch (msg->param) {
+        case PARAM_EXEC_OPEN:
+            LOG_DBG("SPI: OPEN command");
+            msg->ack = (spi_hw_init() == 0) ? 1 : -1;
+            break;
+            
+        case PARAM_EXEC_CLOSE:
+            LOG_DBG("SPI: CLOSE command");
+            spi_state.initialized = false;
+            msg->ack = 1;
+            break;
+            
+        case PARAM_EXEC_SEND:
+            LOG_DBG("SPI: SEND command, size=%u", msg->shared_buf.size);
+            msg->ack = -1;
+            {
+                uint8_t buffer_index = msg->shared_buf.index;
+                const uint8_t *buffer_addr = shared_buf_get(buffer_index);
+                uint32_t buffer_size = msg->shared_buf.size;
+                
+                if (buffer_addr && buffer_size > 0) {
+                    LOG_DBG("SPI: sending %u bytes from shared buffer %u", buffer_size, buffer_index);
+                    int rc = spi_send(buffer_addr, sizeof(MSG_T));
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    LOG_DBG("SPI: SEND completed with ack=%d", msg->ack);
+                } else {
+                    LOG_ERR("SPI: invalid send buffer or payload");
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_SEND_QUEUE:
+            /* Dequeue from external_tx_queue and send via SPI */
+            LOG_DBG("SPI: SEND_QUEUE command");
+            msg->ack = -1;
+            {
+                MSG_T tx_msg;
+                
+                /* Dequeue message to send */
+                if (k_msgq_get(&external_tx_queue, &tx_msg, K_NO_WAIT) == 0) {
+                    int rc = spi_send((uint8_t*)&tx_msg, sizeof(MSG_T));
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    LOG_DBG("SPI: SEND_QUEUE completed, ack=%d", msg->ack);
+                } else {
+                    LOG_WRN("SPI: SEND_QUEUE - no message in queue");
+                    msg->ack = -1;
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_RECV:
+            LOG_DBG("SPI: RECV command, size=%u", msg->shared_buf.size);
+            msg->ack = -1;
+            {
+                uint32_t req_len = msg->shared_buf.size;
+                uint8_t *buffer_addr = shared_buf_get(msg->shared_buf.index);
+                
+                if (buffer_addr && req_len > 0) {
+                    LOG_DBG("SPI: receiving %u bytes into shared buffer %u", req_len, msg->shared_buf.index);
+                    int rc = spi_recv(buffer_addr, req_len);
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    msg->p2 = (uint16_t)req_len;
+                } else {
+                    LOG_ERR("SPI: invalid recv buffer");
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_RECV_QUEUE:
+            /* Receive control message from WCEPCB and enqueue to external_rx_queue */
+            LOG_DBG("SPI: RECV_QUEUE command (GPIO triggered)");
+            msg->ack = -1;
+            {
+                MSG_T rx_msg;
+                
+                /* Receive directly into rx_msg */
+                int rc = spi_recv((uint8_t*)&rx_msg, sizeof(MSG_T));
+                
+                if (rc == 0) {
+                    /* Enqueue to external_rx_queue for CFC to process */
+                    if (k_msgq_put(&external_rx_queue, &rx_msg, K_NO_WAIT) == 0) {
+                        LOG_DBG("SPI: Control message received and queued (msg_id=0x%08X)", rx_msg.msg_id);
+                        msg->ack = 1;  /* Success - will be routed back to CFC */
+                    } else {
+                        LOG_ERR("SPI: Failed to enqueue to external_rx_queue (queue full?)");
+                        msg->ack = -1;
+                    }
+                } else {
+                    LOG_ERR("SPI: RECV_QUEUE failed (rc=%d)", rc);
+                    msg->ack = -1;
+                }
+            }
+            break;
+            
+        default:
+            LOG_WRN("SPI: unknown EXEC param 0x%02X", msg->param);
+            msg->ack = -1;
+            break;
+    }
 }
 
-static void spi_exec_thread(void *, void *, void *)
-{
-	int ret;
-	struct spi_comm_cmd cmd;
-
-	ret = spi_init_internal(&hspim);
-	if (ret < 0) {
-		LOG_ERR("Failed to init SPI handle: %d", ret);
-	}
-
-	for (;;) {
-		k_msgq_get(&spi_comm_cmds, &cmd, K_FOREVER);
-		if (cmd.buf == NULL || cmd.len == 0) {
-			LOG_ERR("Invalid SPI command");
-			continue;
-		}
-		if (cmd.read) {
-			ret = spi_read_internal(&hspim, cmd.buf, cmd.len);
-		} else {
-			ret = spi_write_internal(&hspim, cmd.buf, cmd.len);
-		}
-		if (ret < 0) {
-			LOG_ERR("SPI %s failed: %d", cmd.read ? "read" : "write", ret);
-		}
-		if (cmd.notify_sem) {
-			k_sem_give(cmd.notify_sem);
-		}
-	}
+/**
+ * SPI worker thread - processes requests from message queue
+ */
+static void spi_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
+    ARG_UNUSED(arg1);
+    ARG_UNUSED(arg2);
+    ARG_UNUSED(arg3);
+    
+    MSG_T msg;
+    
+    LOG_INF("SPI channel worker thread started");
+    
+    /* Initialize hardware */
+    if (spi_hw_init() != 0) {
+        LOG_ERR("SPI: Failed to initialize hardware");
+        return;
+    }
+    
+    while (spi_running) {
+        /* Wait for messages (500ms timeout) */
+        int ret = k_msgq_get(&spi_channel_queue, &msg, K_MSEC(500));
+        
+        if (ret != 0) {
+            /* Timeout, continue */
+            continue;
+        }
+        
+        /* Handle message based on command */
+        switch (msg.cmd) {
+            case CMD_INIT:
+                LOG_DBG("SPI: INIT");
+                msg.ack = 1;
+                break;
+                
+            case CMD_START:
+                LOG_DBG("SPI: START");
+                msg.ack = 1;
+                break;
+                
+            case CMD_STOP:
+                LOG_DBG("SPI: STOP");
+                spi_running = false;
+                msg.ack = 1;
+                break;
+                
+            case CMD_EXEC:
+                /* Delegate to handler function */
+                handle_exec(&msg);
+                break;
+                
+            default:
+                LOG_WRN("SPI: unsupported cmd 0x%02X", msg.cmd);
+                msg.ack = -1;
+                break;
+        }
+        
+        /* Route response back to sender if this was a command from another task */
+        /* Only route if SPI is NOT the originator */
+        if (msg.ack != 0 && msg.src_task != TASK_SPI_CHANNEL) {
+            route_message(&msg);
+        }
+    }
+    
+    LOG_INF("SPI channel worker thread stopped");
 }
 
-static int spi_channel_send(void *ctx, struct chan_msg *msg)
-{
-	struct spi_channel_state *s = ctx;
-	if (!msg || !msg->buf || msg->len == 0) {
-		return -EINVAL;
-	}
-	
-	/* Initialize status */
-	atomic_set(&msg->status, CHAN_MSG_PENDING);
-	
-	return k_msgq_put(s->q, msg, K_NO_WAIT);
+/**
+ * Initialize SPI channel
+ */
+int spi_channel_init(void) {
+    spi_running = true;
+    
+    /* Create worker thread */
+    k_thread_create(&spi_thread_data, spi_thread_stack,
+                    K_THREAD_STACK_SIZEOF(spi_thread_stack),
+                    spi_channel_worker_thread,
+                    NULL, NULL, NULL,
+                    SPI_THREAD_PRIORITY, 0, K_NO_WAIT);
+    
+    k_thread_name_set(&spi_thread_data, "spi_channel");
+    
+    LOG_INF("SPI channel initialized");
+    return 0;
 }
 
-static int spi_channel_read(void *ctx, uint8_t *buf, uint16_t len,
-		    enum channel_payload_type type, uint8_t priority)
-{
-	ARG_UNUSED(ctx);
-	ARG_UNUSED(type);
-	ARG_UNUSED(priority);
-	static K_SEM_DEFINE(rx_cplt_sem, 0, 1);
-	struct spi_comm_cmd cmd = {
-		.buf = buf,
-		.len = len,
-		.read = 1U,
-		.notify_sem = &rx_cplt_sem,
-	};
-	if (k_msgq_put(&spi_comm_cmds, &cmd, K_NO_WAIT) != 0) {
-		return -EIO;
-	}
-	k_sem_take(&rx_cplt_sem, K_FOREVER);
-	return 0;
+/**
+ * Get SPI channel queue (for other modules to send messages)
+ */
+struct k_msgq* spi_channel_get_queue(void) {
+    return &spi_channel_queue;
 }
-
-static void spi_register_cmd_rx(void *ctx, channel_cmd_rx_cb_t cb, void *user)
-{
-	struct spi_channel_state *s = ctx;
-	s->rx_cb = cb;
-	s->rx_user = user;
-}
-
-static void spi_channel_thread(void *, void *, void *)
-{
-	struct chan_msg msg;
-	uint8_t cmd_buf[16];
-
-	for (;;) {
-		if (k_msgq_get(spi_state.q, &msg, K_NO_WAIT) == 0) {
-			if (msg.buf && msg.len) {
-				atomic_set(&msg.status, CHAN_MSG_SENDING);
-				
-				int ret = spi_write_internal(&hspim, (uint8_t *)msg.buf, msg.len);
-				if (ret < 0) {
-					LOG_ERR("spi channel write failed: %d", ret);
-					atomic_set(&msg.status, CHAN_MSG_FAILED);
-				} else {
-					LOG_INF("spi sent %u bytes", msg.len);
-					atomic_set(&msg.status, CHAN_MSG_COMPLETE);
-					
-					/* Notify if callback or semaphore set */
-					if (msg.send_cb != NULL) {
-						msg.send_cb(&msg, CHAN_MSG_COMPLETE);
-					}
-					if (msg.send_done != NULL) {
-						k_sem_give(msg.send_done);
-					}
-				}
-			}
-		} else {
-			/* Poll for inbound commands when ready pin indicates data */
-			if (spi_state.rx_cb && (gpio_pin_get_dt(&hspim.slave_ready) == 0)) {
-				if (spi_read_internal(&hspim, cmd_buf, sizeof(cmd_buf)) == 0) {
-					spi_state.rx_cb(CH_SPI, cmd_buf, sizeof(cmd_buf), spi_state.rx_user);
-				}
-			}
-			k_sleep(K_USEC(100));
-		}
-	}
-}
-
-static const struct channel_ops spi_ops = {
-	.send = spi_channel_send,
-	.read = spi_channel_read,
-	.register_cmd_rx = spi_register_cmd_rx,
-};
-
-struct channel spi_channel = {
-	.kind = CH_SPI,
-	.caps = CAP_IMG_TX | CAP_IMG_RX | CAP_CMD_TX | CAP_CMD_RX,
-	.ops = &spi_ops,
-	.ctx = &spi_state,
-};
-
-K_THREAD_DEFINE(spi_channel_thread_id, 2048, spi_channel_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
-
-K_THREAD_DEFINE(spi_exec_thread_id, 1024, spi_exec_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
