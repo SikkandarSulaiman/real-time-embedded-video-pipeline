@@ -19,12 +19,12 @@
         compatible = "gpio-keys";
         /* P0.30: Control frame RX ready from STM32 PB14 (replaces RPi BCM GPIO 22) */
         ctrl_frame_rx_ready: ctrl_frame_rx_ready {
-            gpios = <&gpio0 30 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+            gpios = <&gpio0 31 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
             label = "Control frame RX ready from STM32";
         };
         /* P0.28: Image frame RX ready from STM32 PD12 (replaces RPi BCM GPIO 27) */
         img_frame_rx_ready: img_frame_rx_ready {
-            gpios = <&gpio0 28 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+            gpios = <&gpio0 29 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
             label = "Image frame RX ready from STM32";
         };
     };
@@ -33,7 +33,7 @@
         compatible = "gpio-leds";
         /* P0.23: TX ready signal to STM32 PD13 (replaces RPi BCM GPIO 7) */
         tx_ready_signal: tx_ready_signal {
-            gpios = <&gpio0 23 GPIO_ACTIVE_LOW>;
+            gpios = <&gpio0 30 GPIO_ACTIVE_HIGH>;
             label = "TX ready signal to STM32";
         };
     };
@@ -63,7 +63,7 @@
     };
 };
 
-my_spi_master: &spi4 {
+my_spi_master: &spi3 {
     compatible = "nordic,nrf-spim";
     status = "okay";
     pinctrl-0 = <&spi_master_default>;

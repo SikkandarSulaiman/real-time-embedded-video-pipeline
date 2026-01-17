@@ -18,6 +18,10 @@
 
 LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_DBG);
 
+/* GPIO Configuration - TX Ready signal */
+#define TX_READY_GPIO_NODE DT_NODELABEL(tx_ready_signal)
+#define TX_READY_GPIO_SPEC GPIO_DT_SPEC_GET(TX_READY_GPIO_NODE, gpios)
+
 /* SPI Configuration */
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
 #define SPI_FREQUENCY 16000000  /* 16 MHz */
@@ -55,11 +59,36 @@ static K_THREAD_STACK_DEFINE(spi_thread_stack, SPI_THREAD_STACK_SIZE);
 static bool spi_running = false;
 
 /**
+ * Early initialization: Set TX_READY GPIO HIGH before main system init
+ * Call this from main() to prevent false interrupts on STM32
+ */
+int spi_tx_ready_gpio_early_init(void) {
+    struct gpio_dt_spec tx_ready = TX_READY_GPIO_SPEC;
+    int ret;
+    
+    if (!device_is_ready(tx_ready.port)) {
+        LOG_ERR("TX ready GPIO port not ready");
+        return -1;
+    }
+    
+    /* Configure as OUTPUT_ACTIVE to start HIGH from boot */
+    ret = gpio_pin_configure_dt(&tx_ready, GPIO_OUTPUT_ACTIVE);
+    if (ret < 0) {
+        LOG_ERR("Failed to configure TX ready GPIO: %d", ret);
+        return -1;
+    }
+    
+    /* Pin is now HIGH - prevents false triggers on STM32 (falling-edge only) */
+    LOG_INF("TX_READY GPIO P0.%d configured HIGH (early init)", tx_ready.pin);
+    
+    return 0;
+}
+
+/**
  * Initialize SPI hardware
  */
 static int spi_hw_init(void) {
     spi_channel_state_t *state = &spi_state;
-    int ret;
     
     /* Get SPI device */
     state->spi_dev = DEVICE_DT_GET(MY_SPI_MASTER);
@@ -73,30 +102,15 @@ static int spi_hw_init(void) {
     state->spi_cfg.frequency = SPI_FREQUENCY;
     state->spi_cfg.slave = 0;
     
-    /* Configure TX Ready GPIO (P0.23 output to STM32 PD13) */
-    state->tx_ready_gpio = (struct gpio_dt_spec)GPIO_DT_SPEC_GET(DT_NODELABEL(tx_ready_signal), gpios);
+    /* Get TX Ready GPIO spec (already configured in early_init) */
+    state->tx_ready_gpio = (struct gpio_dt_spec)TX_READY_GPIO_SPEC;
     
+    /* Verify GPIO is ready (should already be configured from early init) */
     if (!device_is_ready(state->tx_ready_gpio.port)) {
         LOG_ERR("TX ready GPIO port not ready");
         return -1;
     }
-    
-    ret = gpio_pin_configure_dt(&state->tx_ready_gpio, GPIO_OUTPUT_INACTIVE);
-    if (ret < 0) {
-        LOG_ERR("Failed to configure TX ready GPIO: %d", ret);
-        return -1;
-    }
-    
-    gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Idle HIGH */
-    LOG_INF("TX ready signal configured on P0.%d", state->tx_ready_gpio.pin);
-    
-    /* Initialize GPIO interrupt handlers (managed separately) */
-    ret = gpio_ctrl_frame_handler_init();
-    if (ret < 0) {
-        LOG_ERR("Failed to initialize GPIO interrupt handlers: %d", ret);
-        return -1;
-    }
-    
+
     state->initialized = true;
     LOG_INF("SPI hardware initialized @ %u Hz", SPI_FREQUENCY);
     return 0;
@@ -135,13 +149,12 @@ static int spi_send(const uint8_t *data, uint32_t len) {
         .count = 1
     };
     
-    /* Signal STM32 that data is ready (P0.23 LOW = data ready) */
-    gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* LOW = data ready */
-    k_usleep(100);  /* Hold signal for STM32 to detect edge */
-    
+    /* Generate single falling-edge pulse for STM32 (pin is HIGH by default) */
+    gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* HIGH->LOW: triggers STM32 falling-edge interrupt */
+    k_usleep(1000);  /* Small delay before SPI transfer */
     int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
+    gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Return to HIGH (idle state) immediately */
     
-    gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* HIGH = idle */
     
     if (ret < 0) {
         LOG_ERR("SPI send failed: %d", ret);

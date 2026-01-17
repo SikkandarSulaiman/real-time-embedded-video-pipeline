@@ -136,14 +136,13 @@ static void handle_exec_cmd(MSG_T *msg)
                 extern osMessageQueueId_t external_rx_queue;
                 MSG_T ctrl_msg;
                 
-                uprintf("%s:%d, SPI: RECV_QUEUE triggered by GPIO interrupt\r\n", __FILE__, __LINE__);
+                // uprintf("%s:%d, SPI: RECV_QUEUE triggered by GPIO interrupt\r\n", __FILE__, __LINE__);
                 
-                SPI_CTRL_PIN_READY();
-                if (HAL_SPI_Receive(&hspi2, (uint8_t*)&ctrl_msg, sizeof(MSG_T), HAL_MAX_DELAY) == HAL_OK) {
-                    SPI_CTRL_PIN_RELEASE();
-                    
+                if (HAL_SPI_Receive(&hspi2, (uint8_t*)&ctrl_msg, sizeof(MSG_T), HAL_MAX_DELAY) == HAL_OK)
+                {
+                    // uprintf("%s:%d, SPI: Control RX successful, msg_id=0x%08X\r\n", __FILE__, __LINE__, ctrl_msg.msg_id);
                     ctrl_msg.origin = ORIGIN_EXTERNAL;
-                    print_msg_decoded(&ctrl_msg);
+                    print_msg(&ctrl_msg);
                     
                     /* Enqueue to external_rx_queue */
                     if (osMessageQueuePut(external_rx_queue, &ctrl_msg, PRIO_NORMAL, 100) == osOK) {
@@ -154,7 +153,6 @@ static void handle_exec_cmd(MSG_T *msg)
                         msg->ack = -1;
                     }
                 } else {
-                    SPI_CTRL_PIN_RELEASE();
                     uprintf("%s:%d, SPI: Control RX failed\r\n", __FILE__, __LINE__);
                     msg->ack = -1;
                 }

@@ -11,21 +11,22 @@
 
 LOG_MODULE_REGISTER(external_msg_handler, LOG_LEVEL_INF);
 
+/* Configuration macros */
+#define ENABLE_GET_UPTIME_PERIODIC      0  /* 1=Enable periodic GET_UPTIME requests, 0=Disable */
+#define GET_UPTIME_INTERVAL_MS          10000  /* Interval for GET_UPTIME requests (10 seconds) */
+#define SEND_PING_ON_INIT               1  /* 1=Send PING once after init, 0=Disable PING */
+
 /* External message handler state */
 typedef struct {
     bool wcepcb_connected;
-    uint32_t last_ping_time;
+    bool ping_sent;
     uint32_t last_get_uptime_time;
-    uint32_t connection_check_interval_ms;
-    uint32_t get_uptime_interval_ms;
 } ext_msg_handler_state_t;
 
 static ext_msg_handler_state_t handler_state = {
     .wcepcb_connected = false,
-    .last_ping_time = 0,
+    .ping_sent = false,
     .last_get_uptime_time = 0,
-    .connection_check_interval_ms = 5000,   /* Check connection every 5s */
-    .get_uptime_interval_ms = 10000,        /* Request uptime every 10s */
 };
 
 /* External RX/TX queues (defined in control_flow_coordinator.c) */
@@ -34,11 +35,41 @@ extern struct k_msgq external_tx_queue;
 extern struct k_msgq spi_channel_queue;
 
 /**
+ * Send PING message to WCEPCB
+ */
+static void send_ping_message(void) {
+    MSG_T ping_msg;
+    msg_init(&ping_msg);
+    ping_msg.msg_id = MSG_RADIO_WCEPCB_PING;
+    ping_msg.ack = 0;  /* Request */
+    
+    /* Enqueue to external_tx_queue */
+    if (k_msgq_put(&external_tx_queue, &ping_msg, K_NO_WAIT) == 0) {
+        /* Trigger SPI channel to send from queue */
+        MSG_T req;
+        msg_init(&req);
+        req.src_task = TASK_CONTROL_FLOW_COORD;
+        req.dest_task = TASK_SPI_CHANNEL;
+        req.cmd = CMD_EXEC;
+        req.param = PARAM_EXEC_SEND_QUEUE;
+        
+        if (k_msgq_put(&spi_channel_queue, &req, K_NO_WAIT) == 0) {
+            LOG_INF("EXT_MSG: >>> PING sent to WCEPCB <<<");
+            handler_state.ping_sent = true;
+        } else {
+            LOG_ERR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for PING");
+        }
+    } else {
+        LOG_ERR("EXT_MSG: Failed to enqueue PING to external_tx_queue");
+    }
+}
+
+/**
  * Initialize external message handler
  */
 void external_msg_handler_init(void) {
     handler_state.wcepcb_connected = false;
-    handler_state.last_ping_time = 0;
+    handler_state.ping_sent = false;
     handler_state.last_get_uptime_time = 0;
     LOG_INF("EXT_MSG: Handler initialized");
 }
@@ -145,6 +176,7 @@ void handle_external_rx_queue(void) {
     }
 }
 
+#if ENABLE_GET_UPTIME_PERIODIC
 /**
  * Send GET_UPTIME request to WCEPCB
  */
@@ -153,7 +185,6 @@ static void send_get_uptime_request(void) {
     msg_init(&get_uptime_msg);
     get_uptime_msg.msg_id = MSG_RADIO_WCEPCB_GET_UPTIME;
     get_uptime_msg.ack = 0;  /* Request */
-    get_uptime_msg.val1_u32 = ++handler_state.last_get_uptime_time;  /* Request counter */
     
     /* Enqueue to external_tx_queue */
     if (k_msgq_put(&external_tx_queue, &get_uptime_msg, K_NO_WAIT) == 0) {
@@ -166,7 +197,7 @@ static void send_get_uptime_request(void) {
         req.param = PARAM_EXEC_SEND_QUEUE;
         
         if (k_msgq_put(&spi_channel_queue, &req, K_NO_WAIT) == 0) {
-            LOG_INF("EXT_MSG: Sent GET_UPTIME request #%u", get_uptime_msg.val1_u32);
+            LOG_INF("EXT_MSG: Sent GET_UPTIME request");
         } else {
             LOG_ERR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for GET_UPTIME");
         }
@@ -174,17 +205,26 @@ static void send_get_uptime_request(void) {
         LOG_ERR("EXT_MSG: Failed to enqueue GET_UPTIME to external_tx_queue");
     }
 }
+#endif /* ENABLE_GET_UPTIME_PERIODIC */
 
 /**
  * Periodic task to handle PING/UPTIME message cycle
  * Called every 100ms from CFC thread
  */
 void external_msg_handler_periodic_task(void) {
+#if SEND_PING_ON_INIT
+    /* Send PING once after system initialization */
+    if (!handler_state.ping_sent && handler_state.wcepcb_connected == false) {
+        send_ping_message();
+    }
+#endif
+
+#if ENABLE_GET_UPTIME_PERIODIC
+    /* Send GET_UPTIME periodically if enabled */
     uint32_t now = get_system_uptime_ms();
-    
-    /* Check if we should send GET_UPTIME */
-    if ((now - handler_state.last_get_uptime_time) >= handler_state.get_uptime_interval_ms) {
+    if ((now - handler_state.last_get_uptime_time) >= GET_UPTIME_INTERVAL_MS) {
         send_get_uptime_request();
         handler_state.last_get_uptime_time = now;
     }
+#endif
 }

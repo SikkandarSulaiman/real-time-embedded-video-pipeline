@@ -92,4 +92,7 @@ bool tcp_channel_is_connected(void);
 void tcp_channel_set_rx_enabled(bool enable);
 int tcp_channel_connect(void);
 
+/* SPI channel early initialization */
+int spi_tx_ready_gpio_early_init(void);
+
 #endif /* CHANNEL_API_H */

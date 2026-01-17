@@ -15,6 +15,7 @@
 #include "wifi_manager.h"
 #include "shared_buffers.h"
 #include "message.h"
+#include "gpio_handler.h"
 
 LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
 
@@ -46,6 +47,12 @@ int main(void)
 	nrfx_clock_divider_set(NRF_CLOCK_DOMAIN_HFCLK, NRF_CLOCK_HFCLK_DIV_1);
 #endif
 
+	/* Early init: Set TX_READY GPIO HIGH immediately to prevent false STM32 interrupts */
+	if (spi_tx_ready_gpio_early_init() < 0) {
+		LOG_ERR("Failed to initialize TX_READY GPIO");
+		return -1;
+	}
+
 	LOG_INF("========================================");
 	LOG_INF("                nRF Radio               ");
 	LOG_INF("========================================");
@@ -73,7 +80,7 @@ int main(void)
 	
 	/* Allow network stack to stabilize after WiFi connection */
 	LOG_INF("Waiting for network stack to stabilize...");
-	k_sleep(K_SECONDS(5));	
+	k_sleep(K_SECONDS(14));	
 	/* Stage 1: Initialize channels - threads start immediately */
 	extern int spi_channel_init(void);
 	extern int tcp_channel_init(void);

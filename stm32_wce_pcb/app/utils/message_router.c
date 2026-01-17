@@ -52,7 +52,7 @@ static osMessageQueueId_t get_channel_queue_by_device(uint8_t dev, bool is_dest_
 }
 
 int route_message(const MSG_T *msg) {
-    if (!msg) {
+    if ((!msg) || (!is_valid_msg(msg))) {
         return -1;
     }
 
