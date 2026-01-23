@@ -118,9 +118,9 @@ const struct control_flow_coordinator_ops control_flow_coordinator = {
 	.set_rx_channels = command_controller_set_rx_channels,
 };
 
-K_THREAD_DEFINE(control_flow_thread_id, 2048, command_controller_thread,
-		NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+// K_THREAD_DEFINE(control_flow_thread_id, 2048, command_controller_thread,
+// 		NULL, NULL, NULL,
+// 		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
 
 int control_flow_coordinator_post_rssi(int8_t rssi_dbm)
 {

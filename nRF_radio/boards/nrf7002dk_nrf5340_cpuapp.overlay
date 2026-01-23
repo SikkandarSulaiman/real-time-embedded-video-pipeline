@@ -58,7 +58,7 @@
     };
 };
 
-my_spi_master: &spi4 {
+my_spi_master: &spi3 {
     compatible = "nordic,nrf-spim";
     status = "okay";
     pinctrl-0 = <&spi_master_default>;
@@ -66,7 +66,8 @@ my_spi_master: &spi4 {
     pinctrl-names = "default", "sleep";
     cs-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;
     stm32: spi-dev-a@0 {
+        compatible = "vnd,spi-device";
         reg = <0>;
-        max-frequency = <32000000>;
+        spi-max-frequency = <8000000>;
     };
  };

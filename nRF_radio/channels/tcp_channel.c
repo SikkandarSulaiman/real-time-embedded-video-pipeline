@@ -228,5 +228,5 @@ struct channel tcp_channel = {
 	.ctx = &tcp_state,
 };
 
-K_THREAD_DEFINE(tcp_channel_thread_id, 2048, tcp_channel_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+// K_THREAD_DEFINE(tcp_channel_thread_id, 2048, tcp_channel_thread, NULL, NULL, NULL,
+// 		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);

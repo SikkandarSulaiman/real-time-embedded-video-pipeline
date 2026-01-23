@@ -293,6 +293,6 @@ const struct image_flow_coordinator_ops image_flow_coordinator = {
 	.enable_capture = capture_controller_enable_capture,
 };
 
-K_THREAD_DEFINE(image_flow_thread_id, 2048, capture_controller_thread,
-		NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+// K_THREAD_DEFINE(image_flow_thread_id, 2048, capture_controller_thread,
+// 		NULL, NULL, NULL,
+// 		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);

@@ -125,6 +125,8 @@ void MasterThread(void *argument)
         if (cycle_num > 0 && (flags & EVT_JPEG_DONE)) {
             jpeg_sizes[jpeg_out] = current_jpeg_size;
         }
+
+        memset(current_tx_buf, 0, current_tx_size);
         
         /* Log cycle completion */
         if (flags & osFlagsError) {

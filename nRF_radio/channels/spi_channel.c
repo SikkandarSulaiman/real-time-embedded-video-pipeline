@@ -238,8 +238,8 @@ struct channel spi_channel = {
 	.ctx = &spi_state,
 };
 
-K_THREAD_DEFINE(spi_channel_thread_id, 2048, spi_channel_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+// K_THREAD_DEFINE(spi_channel_thread_id, 2048, spi_channel_thread, NULL, NULL, NULL,
+// 		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
 
-K_THREAD_DEFINE(spi_exec_thread_id, 1024, spi_exec_thread, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+// K_THREAD_DEFINE(spi_exec_thread_id, 1024, spi_exec_thread, NULL, NULL, NULL,
+// 		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
