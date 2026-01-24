@@ -68,6 +68,6 @@ my_spi_master: &spi3 {
     stm32: spi-dev-a@0 {
         compatible = "vnd,spi-device";
         reg = <0>;
-        spi-max-frequency = <8000000>;
+        spi-max-frequency = <32000000>;
     };
  };
