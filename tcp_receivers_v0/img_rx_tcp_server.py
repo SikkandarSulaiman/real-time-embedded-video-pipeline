@@ -9,8 +9,8 @@ HOST = socket.gethostbyname(socket.gethostname())
 if len(sys.argv) > 1:
     HOST = sys.argv[1]
 PORT = 65432
-BLOCK_SIZE = 4096
-DROP_BLOCKS = 12
+BLOCK_SIZE = 24576  # 24KB chunks to match STM32/nRF
+DROP_BLOCKS = 2     # Drop after 2 blocks (48KB) if no valid image
 
 # Create a socket object
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -68,6 +68,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
             rx_buffer.extend(data)
             blocks_since_image += 1
 
+            # Debug: Show first 16 bytes of each block
+            if blocks_since_image <= 3:
+                hex_preview = ' '.join(f'{b:02X}' for b in data[:16])
+                print(f"Block {blocks_since_image}: {hex_preview}...")
+
             jpeg_data = None
             soi = rx_buffer.find(b"\xFF\xD8")
             if soi != -1:
@@ -76,10 +81,19 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
                 eoi = rx_buffer.find(b"\xFF\xD9", 2)
                 if eoi != -1:
                     jpeg_data = bytes(rx_buffer[:eoi + 2])
+                    print(f"Found complete JPEG: {len(jpeg_data)} bytes")
                     del rx_buffer[:eoi + 2]
+                else:
+                    # Debug: show how much data we have while waiting for EOI
+                    if blocks_since_image % 4 == 0:  # Print every 4 blocks
+                        print(f"Waiting for EOI... Buffer size: {len(rx_buffer)} bytes, blocks: {blocks_since_image}")
 
             if jpeg_data is None and blocks_since_image >= DROP_BLOCKS:
-                print(f"No valid image in {DROP_BLOCKS} blocks, dropping buffer")
+                print(f"No valid image in {DROP_BLOCKS} blocks (buffer: {len(rx_buffer)} bytes), dropping buffer")
+                # Show last 16 bytes to check if EOI might be there
+                if len(rx_buffer) > 16:
+                    hex_end = ' '.join(f'{b:02X}' for b in rx_buffer[-16:])
+                    print(f"Buffer end: ...{hex_end}")
                 rx_buffer.clear()
                 blocks_since_image = 0
                 continue

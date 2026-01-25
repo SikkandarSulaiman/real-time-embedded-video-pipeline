@@ -21,16 +21,16 @@
 #include <nrfx_clock.h>
 #endif
 
-LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(app_main, LOG_LEVEL_DBG);
 
 /* Enable/Disable WiFi and TCP (0=disabled for SPI testing, 1=enabled) */
-#define ENABLE_WIFI_TCP 1
+#define ENABLE_WIFI_TCP 0
 
 /* SPI Configuration */
 #define SPI_NODE DT_NODELABEL(stm32)
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
 #define SPI_CS_DELAY_US 0
-#define SPI_FREQUENCY 16000000
+#define SPI_FREQUENCY DT_PROP(SPI_NODE, spi_max_frequency)  /* Use devicetree value (32MHz) */
 
 /* SPI ready GPIO (P0.30) - polling only, no interrupts */
 #define SPI_READY_NODE DT_ALIAS(spisig)
@@ -45,9 +45,10 @@ LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
 #define EVT_TCP_DONE     BIT(3)
 
 /* Double buffer for simultaneous RX/TX */
-#define BUFFER_SIZE 4096
+#define BUFFER_SIZE 20480
 #define BUFFER_COUNT 2
 static uint8_t __aligned(4) data_buffer[BUFFER_COUNT][BUFFER_SIZE];
+#define CHUNK_SIZE 4096
 
 /* Pointers to buffers currently being used by workers */
 static volatile uint8_t *current_spi_rx_buf = NULL;
@@ -243,8 +244,6 @@ int main(void)
 	/* Master loop: coordinate double-buffered SPI RX and TCP TX */
 	while (1) {
 		cycle_start = k_uptime_get();
-		k_event_clear(&master_event, EVT_SPI_DONE | EVT_TCP_DONE);
-		flags = 0;
 
 		/* Calculate buffer indices for this cycle (double buffering) */
 		uint8_t spi_rx_buf_idx = cycle_num % BUFFER_COUNT;
@@ -252,7 +251,6 @@ int main(void)
 
 		/* Assign buffers to workers */
 		current_spi_rx_buf = data_buffer[spi_rx_buf_idx];
-		flags |= EVT_SPI_START;
 		expected_flags = EVT_SPI_DONE;
 
 #if ENABLE_WIFI_TCP
@@ -260,16 +258,24 @@ int main(void)
 		if (cycle_num > 0) {
 			current_tcp_tx_buf = data_buffer[tcp_tx_buf_idx];
 			current_tcp_size = BUFFER_SIZE;
-			flags |= EVT_TCP_START;
 			expected_flags |= EVT_TCP_DONE;
 		}
 #endif
 
-		/* Trigger workers */
-		k_event_post(&master_event, flags);
+		/* Clear previous cycle flags and trigger SPI immediately */
+		k_event_set(&master_event, EVT_SPI_START);
+
+#if ENABLE_WIFI_TCP
+		if (cycle_num > 0) {
+			k_event_set(&master_event, EVT_TCP_START);
+		}
+#endif
 
 		/* Wait for all workers to complete */
 		flags = k_event_wait_all(&master_event, expected_flags, false, K_FOREVER);
+		
+		/* Clear done flags for next cycle */
+		k_event_clear(&master_event, EVT_SPI_DONE | EVT_TCP_DONE);
 
 		cycle_time = k_uptime_get() - cycle_start;
 
@@ -295,37 +301,46 @@ static void spi_thread_main(void *arg1, void *arg2, void *arg3)
 
 	LOG_INF("SPI thread started");
 
+	/* 4KB chunk buffer setup */
+	struct spi_buf rx_buf = {
+		.len = CHUNK_SIZE
+	};
+	
+	const struct spi_buf_set rx_bufs = {
+		.buffers = &rx_buf,
+		.count = 1
+	};
+
 	while (1) {
 		/* Wait for master to trigger SPI read */
-		k_event_wait(&master_event, EVT_SPI_START, false, K_FOREVER);
-		k_event_clear(&master_event, EVT_SPI_START);
-
-		/* Poll until SPI ready goes LOW (data ready) */
-		while (gpio_pin_get_dt(&spi_ready) != 0) {
-			k_sleep(K_USEC(100));
-		}
-
-		/* Read 4K over SPI into assigned buffer */
-		struct spi_buf rx_buf = {
-			.buf = (void *)current_spi_rx_buf,
-			.len = BUFFER_SIZE
-		};
+		uint32_t events = k_event_wait(&master_event, EVT_SPI_START, false, K_FOREVER);
+		(void)events;  /* Suppress unused warning */
 		
-		const struct spi_buf_set rx_bufs = {
-			.buffers = &rx_buf,
-			.count = 1
-		};
+		
+		/* Read 5 chunks of 4KB each (total 20KB) */
+		for (size_t offset = 0; offset < BUFFER_SIZE; offset += CHUNK_SIZE) {
 
-		int ret = spi_read_dt(&spi_dev, &rx_bufs);
-		if (ret == 0) {
-			LOG_DBG("SPI RX OK: 0x%02X 0x%02X 0x%02X 0x%02X",
-			        current_spi_rx_buf[0], current_spi_rx_buf[1],
-			        current_spi_rx_buf[2], current_spi_rx_buf[3]);
-		} else {
-			LOG_ERR("SPI read failed: %d", ret);
+			/* Poll until SPI ready goes LOW (data ready) */
+			while (gpio_pin_get_dt(&spi_ready) != 0) {
+				k_busy_wait(10);
+			}
+
+			/* Read 4KB chunk */
+			uint8_t *buf_start = (uint8_t *)current_spi_rx_buf + offset;
+			rx_buf.buf = (void *)buf_start;
+			int ret = spi_read_dt(&spi_dev, &rx_bufs);
+			if (ret == 0) {
+				LOG_DBG("SPI RX chunk %u OK: 0x%02X 0x%02X 0x%02X 0x%02X",
+				        offset / CHUNK_SIZE,
+				        buf_start[0], buf_start[1],
+				        buf_start[2], buf_start[3]);
+			} else {
+				LOG_ERR("SPI read failed at offset %u: %d", offset, ret);
+				break;
+			}
 		}
 
-		/* Signal completion to master */
+		/* Signal completion to master immediately */
 		k_event_post(&master_event, EVT_SPI_DONE);
 	}
 }

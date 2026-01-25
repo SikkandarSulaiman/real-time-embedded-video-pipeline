@@ -65,9 +65,10 @@ my_spi_master: &spi3 {
     pinctrl-1 = <&spi_master_sleep>;
     pinctrl-names = "default", "sleep";
     cs-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;
+    /* Request 32MHz - hardware will select closest achievable (likely 16MHz or 32MHz) */
     stm32: spi-dev-a@0 {
         compatible = "vnd,spi-device";
         reg = <0>;
-        spi-max-frequency = <32000000>;
+        spi-max-frequency = <16000000>;
     };
  };
