@@ -24,6 +24,9 @@ void JpegThread(void *argument)
             uint8_t *src_buf = (uint8_t *)current_jpeg_src_buf;
             uint8_t *dst_buf = (uint8_t *)current_jpeg_dst_buf;
             
+            /* Clear 20KB buffer before encoding to ensure padding is zeros (prevents false JPEG markers) */
+            memset(dst_buf, 0, 20480);
+            
             if (JPEG_EncodeImage(&hjpeg, src_buf, dst_buf, JPEG_BUFFER_SIZE, &current_jpeg_size) == HAL_OK) {
                 /* STRONG barriers: Ensure MDMA writes flushed from write buffers and visible across bus matrix */
                 __DSB();  // Data Synchronization Barrier - flush write buffers

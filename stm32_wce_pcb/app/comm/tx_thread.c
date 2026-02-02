@@ -58,23 +58,19 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     // ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
     // SPI_SIGNAL_PIN_HIGH();
     
-    // while (offset < Size)
-    // {
-    //     if ((Size - offset) < chunk_size)
-    //     {
-    //         chunk_size = Size - offset;
-    //     }
-    //     delay_us(100);
-    //     SPI_SIGNAL_PIN_LOW();
-    //     ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, 4096, HAL_MAX_DELAY);
-    //     SPI_SIGNAL_PIN_HIGH();
-    //     offset += chunk_size;
-    // }
-
-    delay_us(100);
-    SPI_SIGNAL_PIN_LOW();
-    ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, 4096*5, HAL_MAX_DELAY);
-    SPI_SIGNAL_PIN_HIGH();
+    Size = 20480U;
+    while (offset < Size)
+    {
+        if ((Size - offset) < chunk_size)
+        {
+            chunk_size = Size - offset;
+        }
+        delay_us(100);
+        SPI_SIGNAL_PIN_LOW();
+        ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, 4096, HAL_MAX_DELAY);
+        SPI_SIGNAL_PIN_HIGH();
+        offset += chunk_size;
+    }
 
     return ret;
 }

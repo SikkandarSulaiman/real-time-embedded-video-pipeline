@@ -523,34 +523,37 @@ class WifiCamHostGUI(QMainWindow):
 
     def _draw_stats_overlay(self, pixmap: QPixmap) -> QPixmap:
         """Draw statistics overlay on pixmap."""
-        # Create a copy to draw on
-        pm_with_overlay = QPixmap(pixmap)
-        painter = QPainter(pm_with_overlay)
+        # Temporarily disabled - return original pixmap without overlay
+        return pixmap
         
-        # Calculate cumulative averages
-        cumulative_elapsed = time.time() - self.stats_cumulative_start_time
-        avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
-        avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
-        
-        # Set text color based on connection status
-        text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
-        
-        # Set font
-        font = QFont("Monospace", 5, QFont.Bold)
-        painter.setFont(font)
-        painter.setPen(text_color)
-        
-        # Draw statistics text
-        x, y = 5, 10
-        line_height = 12
-        
-        painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
-        painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
-        painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
-        painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
-        
-        painter.end()
-        return pm_with_overlay
+        # # Create a copy to draw on
+        # pm_with_overlay = QPixmap(pixmap)
+        # painter = QPainter(pm_with_overlay)
+        # 
+        # # Calculate cumulative averages
+        # cumulative_elapsed = time.time() - self.stats_cumulative_start_time
+        # avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
+        # avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
+        # 
+        # # Set text color based on connection status
+        # text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
+        # 
+        # # Set font
+        # font = QFont("Monospace", 5, QFont.Bold)
+        # painter.setFont(font)
+        # painter.setPen(text_color)
+        # 
+        # # Draw statistics text
+        # x, y = 5, 10
+        # line_height = 12
+        # 
+        # painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
+        # painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
+        # painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
+        # painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
+        # 
+        # painter.end()
+        # return pm_with_overlay
     
     def _display_jpeg_frame(self, jpeg_bytes: bytes) -> None:
         """Display JPEG frame directly from bytes."""
@@ -561,7 +564,7 @@ class WifiCamHostGUI(QMainWindow):
                 # Draw overlay
                 pm_with_overlay = self._draw_stats_overlay(pm)
                 self.video_label.setPixmap(pm_with_overlay)
-                self._log(f"[JPEG] Displayed {len(jpeg_bytes)} bytes ({pm.width()}x{pm.height()})")
+                # self._log(f"[JPEG] Displayed {len(jpeg_bytes)} bytes ({pm.width()}x{pm.height()})")
             else:
                 self._log(f"[JPEG][ERR] Failed to load JPEG from {len(jpeg_bytes)} bytes")
                 
@@ -676,6 +679,9 @@ class WifiCamHostGUI(QMainWindow):
             # Connect error signal for TCP server
             if hasattr(self.client, 'connection_error'):
                 self.client.connection_error.connect(self._on_tcp_connection_error)
+            # Connect stats signal for TCP server
+            if hasattr(self.client, 'stats_signal'):
+                self.client.stats_signal.connect(self._log)
         else:
             self.client = UdpServer(self.listen_address, self.server_port, local_port=self.server_port)
             protocol_msg = "UDP Server"

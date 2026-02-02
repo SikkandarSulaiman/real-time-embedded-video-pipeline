@@ -24,7 +24,7 @@
 LOG_MODULE_REGISTER(app_main, LOG_LEVEL_DBG);
 
 /* Enable/Disable WiFi and TCP (0=disabled for SPI testing, 1=enabled) */
-#define ENABLE_WIFI_TCP 0
+#define ENABLE_WIFI_TCP 1
 
 /* SPI Configuration */
 #define SPI_NODE DT_NODELABEL(stm32)
@@ -50,10 +50,14 @@ LOG_MODULE_REGISTER(app_main, LOG_LEVEL_DBG);
 static uint8_t __aligned(4) data_buffer[BUFFER_COUNT][BUFFER_SIZE];
 #define CHUNK_SIZE 4096
 
-/* Pointers to buffers currently being used by workers */
-static volatile uint8_t *current_spi_rx_buf = NULL;
-static volatile uint8_t *current_tcp_tx_buf = NULL;
-static volatile uint32_t current_tcp_size = 0;
+/* Message queue for passing buffer addresses between threads */
+#define QUEUE_DEPTH 2
+struct frame_msg {
+	uint8_t *buffer_ptr;
+	uint32_t size;
+};
+static struct k_msgq frame_queue;
+static char frame_queue_buffer[QUEUE_DEPTH * sizeof(struct frame_msg)];
 
 /* Event flags and GPIO */
 static struct k_event master_event;
@@ -65,6 +69,7 @@ static const struct spi_dt_spec spi_dev = SPI_DT_SPEC_GET(SPI_NODE, SPI_OPERATIO
 #if ENABLE_WIFI_TCP
 /* WiFi connection tracking */
 static struct k_sem wifi_connected_sem;
+static struct k_sem tcp_ready_sem;
 static struct net_mgmt_event_callback wifi_cb;
 static struct net_mgmt_event_callback net_cb;
 static int global_tcp_fd = -1;
@@ -109,9 +114,6 @@ static int tcp_send_all(int fd, const uint8_t *data, size_t len)
 int main(void)
 {
 	int ret;
-	uint32_t cycle_num = 0;
-	uint32_t flags, expected_flags;
-	uint64_t cycle_start, cycle_time;
 
 #if ENABLE_WIFI_TCP
 	struct net_if *iface;
@@ -123,6 +125,10 @@ int main(void)
 #endif
 
 	LOG_INF("=== Master Thread Init (WiFi/TCP: %s) ===", ENABLE_WIFI_TCP ? "ENABLED" : "DISABLED");
+
+	/* Initialize message queue for SPI->TCP buffer passing */
+	k_msgq_init(&frame_queue, frame_queue_buffer, sizeof(struct frame_msg), QUEUE_DEPTH);
+	LOG_INF("Message queue initialized (depth=%u)", QUEUE_DEPTH);
 
 	/* Initialize event flags */
 	k_event_init(&master_event);
@@ -150,6 +156,7 @@ int main(void)
 #if ENABLE_WIFI_TCP
 	/* Initialize WiFi */
 	k_sem_init(&wifi_connected_sem, 0, 1);
+	k_sem_init(&tcp_ready_sem, 0, 2);  /* Initialize with max count 2 for both threads */
 	
 	k_sleep(K_SECONDS(2)); /* Wait for WPA supplicant */
 
@@ -217,14 +224,11 @@ int main(void)
 			LOG_WRN("Failed to set TCP_NODELAY (%d)", errno);
 		}
 
-		/* Increase send buffer to 64KB for better throughput */
-		int sndbuf = 65536;
-		if (setsockopt(global_tcp_fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf)) < 0) {
-			LOG_WRN("Failed to set SO_SNDBUF (%d)", errno);
-		}
-		
 		if (connect(global_tcp_fd, (struct sockaddr *)&server, sizeof(server)) == 0) {
 			LOG_INF("TCP connected with low-latency optimizations!");
+			/* Signal that TCP is ready - give semaphore twice for both SPI and TCP threads */
+			k_sem_give(&tcp_ready_sem);
+			k_sem_give(&tcp_ready_sem);
 			break;
 		} else {
 			LOG_ERR("Connect failed (%d), retrying...", errno);
@@ -241,65 +245,27 @@ int main(void)
 
 	LOG_INF("=== Master Thread: Starting Pipeline ===");
 
-	/* Master loop: coordinate double-buffered SPI RX and TCP TX */
-	while (1) {
-		cycle_start = k_uptime_get();
-
-		/* Calculate buffer indices for this cycle (double buffering) */
-		uint8_t spi_rx_buf_idx = cycle_num % BUFFER_COUNT;
-		uint8_t tcp_tx_buf_idx = (cycle_num + BUFFER_COUNT - 1) % BUFFER_COUNT;
-
-		/* Assign buffers to workers */
-		current_spi_rx_buf = data_buffer[spi_rx_buf_idx];
-		expected_flags = EVT_SPI_DONE;
-
-#if ENABLE_WIFI_TCP
-		/* Start TCP TX from cycle 1 onwards (1-cycle lag) */
-		if (cycle_num > 0) {
-			current_tcp_tx_buf = data_buffer[tcp_tx_buf_idx];
-			current_tcp_size = BUFFER_SIZE;
-			expected_flags |= EVT_TCP_DONE;
-		}
-#endif
-
-		/* Clear previous cycle flags and trigger SPI immediately */
-		k_event_set(&master_event, EVT_SPI_START);
-
-#if ENABLE_WIFI_TCP
-		if (cycle_num > 0) {
-			k_event_set(&master_event, EVT_TCP_START);
-		}
-#endif
-
-		/* Wait for all workers to complete */
-		flags = k_event_wait_all(&master_event, expected_flags, false, K_FOREVER);
-		
-		/* Clear done flags for next cycle */
-		k_event_clear(&master_event, EVT_SPI_DONE | EVT_TCP_DONE);
-
-		cycle_time = k_uptime_get() - cycle_start;
-
-		if ((flags & expected_flags) == expected_flags) {
-			LOG_INF("Cycle %u OK: %llu ms", cycle_num, cycle_time);
-		} else {
-			LOG_WRN("Cycle %u incomplete: flags=0x%x expected=0x%x", 
-			        cycle_num, flags, expected_flags);
-		}
-
-		cycle_num++;
-	}
-
 	return 0;
 }
 
-/* SPI RX Thread - waits for trigger, polls GPIO, reads data */
+/* SPI RX Thread - runs continuously, fills 20KB buffers, pushes to queue */
 static void spi_thread_main(void *arg1, void *arg2, void *arg3)
 {
+	int start_time;
+	uint8_t buf_idx = 0;
+
 	ARG_UNUSED(arg1);
 	ARG_UNUSED(arg2);
 	ARG_UNUSED(arg3);
 
-	LOG_INF("SPI thread started");
+	LOG_INF("SPI thread started (continuous mode with message queue)");
+
+#if ENABLE_WIFI_TCP
+	/* Wait for TCP connection to be ready before starting SPI reception */
+	LOG_INF("SPI thread: Waiting for TCP connection...");
+	k_sem_take(&tcp_ready_sem, K_FOREVER);
+	LOG_INF("SPI thread: TCP ready, starting SPI reception");
+#endif
 
 	/* 4KB chunk buffer setup */
 	struct spi_buf rx_buf = {
@@ -312,64 +278,93 @@ static void spi_thread_main(void *arg1, void *arg2, void *arg3)
 	};
 
 	while (1) {
-		/* Wait for master to trigger SPI read */
-		uint32_t events = k_event_wait(&master_event, EVT_SPI_START, false, K_FOREVER);
-		(void)events;  /* Suppress unused warning */
-		
+		/* Get current buffer to fill */
+		uint8_t *current_buffer = data_buffer[buf_idx];
+		start_time = k_uptime_get();
 		
 		/* Read 5 chunks of 4KB each (total 20KB) */
 		for (size_t offset = 0; offset < BUFFER_SIZE; offset += CHUNK_SIZE) {
 
-			/* Poll until SPI ready goes LOW (data ready) */
 			while (gpio_pin_get_dt(&spi_ready) != 0) {
-				k_busy_wait(10);
+				k_sleep(K_MSEC(1));
 			}
 
 			/* Read 4KB chunk */
-			uint8_t *buf_start = (uint8_t *)current_spi_rx_buf + offset;
+			uint8_t *buf_start = current_buffer + offset;
 			rx_buf.buf = (void *)buf_start;
 			int ret = spi_read_dt(&spi_dev, &rx_bufs);
 			if (ret == 0) {
-				LOG_DBG("SPI RX chunk %u OK: 0x%02X 0x%02X 0x%02X 0x%02X",
-				        offset / CHUNK_SIZE,
-				        buf_start[0], buf_start[1],
-				        buf_start[2], buf_start[3]);
+				// LOG_DBG("SPI RX chunk %u OK: 0x%02X 0x%02X 0x%02X 0x%02X", offset / CHUNK_SIZE, buf_start[0], buf_start[1], buf_start[2], buf_start[3]);
 			} else {
 				LOG_ERR("SPI read failed at offset %u: %d", offset, ret);
 				break;
 			}
 		}
 
-		/* Signal completion to master immediately */
-		k_event_post(&master_event, EVT_SPI_DONE);
+		int rx_time = (int)(k_uptime_get() - start_time);
+		LOG_INF("SPI RX [buf %u]: %u bytes in %d ms", buf_idx, BUFFER_SIZE, rx_time);
+		
+		/* Send buffer address to queue for TCP thread to transmit */
+		struct frame_msg msg = {
+			.buffer_ptr = current_buffer,
+			.size = BUFFER_SIZE
+		};
+		
+		/* Wait indefinitely until queue has space (no frame dropping) */
+		int ret = k_msgq_put(&frame_queue, &msg, K_FOREVER);
+		if (ret != 0) {
+			LOG_ERR("Queue put failed: %d", ret);
+		} else {
+			LOG_DBG("Frame pushed to queue (buf=%p, size=%u)", (void*)msg.buffer_ptr, msg.size);
+		}
+		
+		/* Switch to next buffer for next cycle */
+		buf_idx = (buf_idx + 1) % BUFFER_COUNT;
+		
+		/* Allow other tasks to run (scheduler yield) */
+		k_yield();
 	}
 }
 
 #if ENABLE_WIFI_TCP
-/* TCP TX Thread - waits for trigger, sends buffer over TCP */
+/* TCP TX Thread - runs continuously, waits on queue, sends 20KB buffers */
 static void tcp_thread_main(void *arg1, void *arg2, void *arg3)
 {
+	int start_time;
+
 	ARG_UNUSED(arg1);
 	ARG_UNUSED(arg2);
 	ARG_UNUSED(arg3);
 
-	LOG_INF("TCP thread started");
+	LOG_INF("TCP thread started (continuous mode with message queue)");
+
+	/* Wait for TCP connection to be ready before starting transmission */
+	LOG_INF("TCP thread: Waiting for TCP connection...");
+	k_sem_take(&tcp_ready_sem, K_FOREVER);
+	LOG_INF("TCP thread: TCP ready, starting frame transmission");
 
 	while (1) {
-		/* Wait for master to trigger TCP send */
-		k_event_wait(&master_event, EVT_TCP_START, false, K_FOREVER);
-		k_event_clear(&master_event, EVT_TCP_START);
-
-		/* Send assigned buffer over TCP */
-		int ret = tcp_send_all(global_tcp_fd, current_tcp_tx_buf, current_tcp_size);
+		/* Wait for a frame message from the queue */
+		struct frame_msg msg;
+		int ret = k_msgq_get(&frame_queue, &msg, K_FOREVER);
+		
+		if (ret != 0) {
+			LOG_ERR("Failed to get message from queue: %d", ret);
+			continue;
+		}
+		
+		start_time = k_uptime_get();
+		/* Send the 20KB buffer over TCP */
+		ret = tcp_send_all(global_tcp_fd, msg.buffer_ptr, msg.size);
 		if (ret != 0) {
 			LOG_ERR("TCP send failed: %d", ret);
 		} else {
-			LOG_DBG("TCP TX OK: %u bytes", current_tcp_size);
+			int tx_time = (int)(k_uptime_get() - start_time);
+			LOG_INF("TCP TX: %u bytes in %d ms (buf=%p)", msg.size, tx_time, (void*)msg.buffer_ptr);
 		}
-
-		/* Signal completion to master */
-		k_event_post(&master_event, EVT_TCP_DONE);
+		
+		/* Allow other tasks to run (scheduler yield) */
+		k_yield();
 	}
 }
 #endif

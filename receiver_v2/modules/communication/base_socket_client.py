@@ -23,6 +23,7 @@ class BaseSocketClient(QObject):
     command_receiving_signal = pyqtSignal(bytes)
     stop_signal = pyqtSignal()
     connection_error = pyqtSignal(str)
+    stats_signal = pyqtSignal(str)  # For stats logging to GUI
 
     def __init__(self, cam_address: str, cam_port: int, local_port: int):
         """

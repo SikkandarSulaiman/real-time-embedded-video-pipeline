@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
 TCP socket communication module for WiFi-BLE Video Transfer application.
-Handles TCP communication with camera devices using frame size protocol.
+Handles TCP communication with camera devices using 20KB chunk protocol.
 
 Protocol (SERVER MODE - PC acts as TCP server, nRF acts as TCP client):
   1. PC binds to local port and listens for incoming connections
   2. nRF (camera) connects to PC when ready
   3. PC accepts connection and receives frames
-  4. Frame format from nRF: [4-byte size (little-endian)][frame_data]
-  5. PC can send commands back to nRF
+  4. Frame format from nRF: Continuous stream of 20KB chunks
+  5. PC searches for JPEG markers (SOI: 0xFF 0xD8, EOI: 0xFF 0xD9) in accumulated buffer
+  6. Valid JPEG extracted and buffer cleared to avoid storing displayed images
 """
 
 import socket
@@ -16,12 +17,23 @@ import struct
 import time
 from typing import Optional
 from PyQt5.QtCore import pyqtSignal
+import cv2
+import numpy as np
 
 from .base_socket_client import BaseSocketClient
 from ..config import (
     DEFAULT_CAM_ADDRESS, DEFAULT_CAM_PORT, DEFAULT_LOCAL_PORT,
     MAX_FRAME_SIZE
 )
+
+
+# Reception configuration
+CHUNK_SIZE = 20480  # 20KB per receive
+MAX_BUFFER_SIZE = 10 * CHUNK_SIZE  # 200KB max accumulation
+
+# JPEG markers
+JPEG_SOI = b'\xFF\xD8'  # Start of Image
+JPEG_EOI = b'\xFF\xD9'  # End of Image
 
 
 class TcpServer(BaseSocketClient):
@@ -31,9 +43,9 @@ class TcpServer(BaseSocketClient):
     Server flow (PC acts as SERVER, nRF acts as CLIENT):
     1. On WiFi Connect: Bind to local port and listen for connections
     2. Wait for nRF camera to connect
-    3. Accept connection and start receiving frames IMMEDIATELY
-    4. Frame protocol: 4-byte size (little-endian, uint32_t) + frame_data
-    5. Can send commands back to nRF
+    3. Accept connection and start receiving 20KB chunks
+    4. Accumulate chunks and search for JPEG markers
+    5. Extract valid JPEGs and clear buffer after each frame
     """
 
     def __init__(self, bind_address: str = '0.0.0.0',
@@ -56,6 +68,18 @@ class TcpServer(BaseSocketClient):
 
         self._max_frame_size = MAX_FRAME_SIZE
         self._accept_timeout = 30.0  # 30 seconds to wait for nRF connection
+        
+        # Reception buffer for frame accumulation
+        self._rx_buffer = bytearray()
+        self._total_bytes_received = 0
+        self._frames_extracted = 0
+        self._chunk_times = []
+        self._chunk_count = 0
+        self._start_time = None
+        self._last_stats_time = None
+        self._bytes_since_stats = 0
+        self._frames_since_stats = 0
+        self._last_frame_time = None
 
     def _bind_and_listen(self) -> bool:
         """
@@ -124,21 +148,102 @@ class TcpServer(BaseSocketClient):
                 rx_len = num_bytes - len(data)
                 chunk = self.pc_socket.recv(rx_len)
                 if not chunk:
-                    print("[TCP] Connection closed by server (no data received)")
+                    print("[TCP Server] Connection closed by client (no data received)")
                     return None
                 data.extend(chunk)
-                print(f"[TCP] Received {len(chunk)}/{rx_len} bytes")
             except socket.timeout:
-                print(f"[TCP] Timeout receiving data (got {len(data)}/{num_bytes} bytes)")
+                print(f"[TCP Server] Timeout receiving data (got {len(data)}/{num_bytes} bytes)")
                 return None
             except Exception as e:
-                print(f"[TCP] Error receiving data: {e}")
+                print(f"[TCP Server] Error receiving data: {e}")
                 return None
 
         return bytes(data)
 
+    def _receive_chunk(self) -> bool:
+        """
+        Receive one 20KB chunk and add to buffer.
+        
+        Returns:
+            bool: True if chunk received, False on error or disconnect
+        """
+        start_time = time.perf_counter()
+        chunk = self._recv_exact(CHUNK_SIZE)
+        rx_time = time.perf_counter() - start_time
+        
+        if chunk is None:
+            return False
+        
+        self._rx_buffer.extend(chunk)
+        self._total_bytes_received += len(chunk)
+        self._chunk_count += 1
+        self._bytes_since_stats += len(chunk)
+        self._chunk_times.append(rx_time)
+        
+        # Keep only last 100 chunk times for rolling average
+        if len(self._chunk_times) > 100:
+            self._chunk_times.pop(0)
+        
+        # Enforce buffer limit to prevent unbounded growth
+        if len(self._rx_buffer) > MAX_BUFFER_SIZE:
+            excess = len(self._rx_buffer) - MAX_BUFFER_SIZE
+            del self._rx_buffer[:excess]
+            print(f"[TCP Server] Buffer overflow: dropped {excess} bytes (buffer now {len(self._rx_buffer)} bytes)")
+        
+        return True
+
+    def _extract_jpeg_frame(self) -> Optional[bytes]:
+        """
+        Extract next valid JPEG frame from buffer with validation.
+        Searches for SOI (0xFF 0xD8) and EOI (0xFF 0xD9) markers and validates JPEG.
+        
+        Returns:
+            bytes: Valid JPEG data if found and validated, None otherwise
+        """
+        while True:
+            # Find JPEG start marker
+            soi_idx = self._rx_buffer.find(JPEG_SOI)
+            if soi_idx == -1:
+                return None  # No JPEG start found
+            
+            # Find JPEG end marker (after start)
+            eoi_idx = self._rx_buffer.find(JPEG_EOI, soi_idx + 2)
+            if eoi_idx == -1:
+                return None  # Incomplete JPEG
+            
+            # Extract candidate JPEG (including markers)
+            jpeg_data = bytes(self._rx_buffer[soi_idx:eoi_idx + 2])
+            jpeg_size = len(jpeg_data)
+            
+            # Sanity check: JPEG should be reasonable size (1KB to 20KB for our application)
+            if jpeg_size < 1024 or jpeg_size > 20480:
+                # Invalid size - skip this SOI and search for next one
+                del self._rx_buffer[:soi_idx + 2]
+                continue
+            
+            # Validate by attempting to decode
+            try:
+                img_array = np.frombuffer(jpeg_data, dtype=np.uint8)
+                image = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+                
+                if image is not None:
+                    # Valid JPEG - clear buffer up to and including this image
+                    del self._rx_buffer[:eoi_idx + 2]
+                    self._frames_extracted += 1
+                    self._frames_since_stats += 1
+                    return jpeg_data
+                else:
+                    # Decode failed - skip this SOI/EOI pair and search for next
+                    del self._rx_buffer[:soi_idx + 2]
+                    continue
+                    
+            except Exception:
+                # Decode exception - skip this SOI/EOI pair
+                del self._rx_buffer[:soi_idx + 2]
+                continue
+
     def run(self) -> None:
-        """Main reception loop - bind, listen, accept, then receive frames."""
+        """Main reception loop - bind, listen, accept, then receive chunks and extract frames."""
         # Step 1: Bind and listen
         if not self._bind_and_listen():
             error_msg = f"Failed to bind/listen on port {self.local_port} (TCP)"
@@ -156,60 +261,65 @@ class TcpServer(BaseSocketClient):
 
         self.running = True
         self.streaming = True
-        frames_received = 0
+        
+        # Reset buffer state
+        self._rx_buffer.clear()
+        self._total_bytes_received = 0
+        self._frames_extracted = 0
+        self._chunk_times.clear()
+        self._chunk_count = 0
+        self._start_time = time.perf_counter()
+        self._last_stats_time = time.perf_counter()
+        self._bytes_since_stats = 0
+        self._frames_since_stats = 0
+        self._last_frame_time = None
 
         try:
             while self.running and self.streaming:
-                # Frame protocol: 4-byte size (little-endian) + frame_data
-                # Step 1: Receive 4-byte frame size (uint32_t from nRF)
-                print("[TCP Server] Waiting for frame size (4 bytes)...")
-                size_bytes = self._recv_exact(4)
-
-                if size_bytes is None:
-                    print("[TCP Server] Failed to receive frame size")
+                # Receive one 20KB chunk
+                if not self._receive_chunk():
                     break
-
-                print(f"[TCP Server] Received frame size bytes: " + ' '.join(f'{b:02X}' for b in size_bytes))
                 
-                # Convert 4-byte little-endian to integer (matches nRF uint32_t)
-                frame_size = int.from_bytes(size_bytes, byteorder='little', signed=False)
-                print(f"[TCP Server] Expecting Frame size: {frame_size} bytes")
+                # Try to extract a valid JPEG frame from buffer
+                jpeg_frame = self._extract_jpeg_frame()
+                
+                if jpeg_frame is not None:
+                    # Emit the complete JPEG frame
+                    self.command_receiving_signal.emit(jpeg_frame)
+                
+                # Print throughput stats every 500ms
+                now = time.perf_counter()
+                elapsed_since_stats = now - self._last_stats_time
+                if elapsed_since_stats >= 0.5:  # 500ms window
+                    # Instantaneous FPS from last 500ms
+                    instantaneous_fps = self._frames_since_stats / elapsed_since_stats if elapsed_since_stats > 0 else 0
+                    
+                    # Instantaneous throughput from last 500ms
+                    instantaneous_throughput_kbps = (self._bytes_since_stats * 8) / (elapsed_since_stats * 1000)
+                    
+                    # Cumulative averages since start
+                    total_elapsed = now - self._start_time
+                    avg_fps = self._frames_extracted / total_elapsed if total_elapsed > 0 else 0
+                    avg_throughput_kbps = (self._total_bytes_received * 8) / (total_elapsed * 1000) if total_elapsed > 0 else 0
+                    
+                    # Average 20KB chunk RX time
+                    avg_chunk_time = sum(self._chunk_times) / len(self._chunk_times) if self._chunk_times else 0
+                    
+                    stats_msg = (f"[TCP] Frames: {self._frames_extracted} | " 
+                                 f"FPS: {instantaneous_fps:.1f} | Throughput: {instantaneous_throughput_kbps:.0f} kbps | "
+                                 f"20KB RX: {avg_chunk_time*1000:.2f} ms")
+                    
+                    # Emit to GUI log
+                    self.stats_signal.emit(stats_msg)
+                    
+                    self._bytes_since_stats = 0
+                    self._frames_since_stats = 0
+                    self._last_stats_time = now
 
-                # Validate frame size
-                if frame_size == 0:
-                    print("[TCP Server] WARNING: Frame size is 0, skipping")
-                    continue
-
-                if frame_size > self._max_frame_size:
-                    error_msg = f"Frame size {frame_size} exceeds max {self._max_frame_size}"
-                    print(f"[TCP Server] {error_msg}")
-                    self.connection_error.emit(error_msg)
-                    break
-
-                # Step 2: Receive frame data (exact number of bytes)
-                print(f"[TCP Server] Receiving {frame_size} bytes of frame data...")
-                frame_data = self._recv_exact(frame_size)
-
-                if frame_data is None:
-                    error_msg = "Failed to receive frame data"
-                    print(f"[TCP Server] {error_msg}")
-                    self.connection_error.emit(error_msg)
-                    break
-
-                if len(frame_data) != frame_size:
-                    error_msg = f"Frame size mismatch: expected {frame_size}, got {len(frame_data)}"
-                    print(f"[TCP Server] {error_msg}")
-                    self.connection_error.emit(error_msg)
-                    break
-
-                print(''.join(f"{b:02X} " for b in frame_data[:10]))
-                print(''.join(f"{b:02X} " for b in frame_data[-20:]))
-
-                # Step 3: Emit the complete frame
-                frames_received += 1
-                print(f"[TCP Server] ✓ Frame {frames_received} received successfully ({len(frame_data)} bytes)")
-                self.command_receiving_signal.emit(frame_data)
-
+        except Exception as e:
+            error_msg = f"Reception error: {type(e).__name__}: {e}"
+            print(f"[TCP Server] {error_msg}")
+            self.connection_error.emit(error_msg)
         finally:
             self.stop()
 
@@ -237,6 +347,9 @@ class TcpServer(BaseSocketClient):
         self.running = False
         self.streaming = False
         
+        # Clear buffer
+        self._rx_buffer.clear()
+        
         # Close client socket (nRF connection)
         try:
             if self.pc_socket:
@@ -257,11 +370,17 @@ class TcpServer(BaseSocketClient):
 
     def get_connection_info(self) -> dict:
         """Get current connection information."""
+        avg_chunk_time = sum(self._chunk_times) / len(self._chunk_times) if self._chunk_times else 0
         return {
             'local_port': self.local_port,
             'running': self.running,
             'streaming': self.streaming,
-            'protocol': 'TCP Server (nRF connects to PC)'
+            'protocol': 'TCP Server (20KB chunks, JPEG marker extraction)',
+            'buffer_size': len(self._rx_buffer),
+            'frames_extracted': self._frames_extracted,
+            'total_bytes': self._total_bytes_received,
+            'chunk_count': self._chunk_count,
+            'avg_chunk_rx_ms': avg_chunk_time * 1000
         }
 
 
