@@ -14,7 +14,7 @@ LOG_MODULE_REGISTER(external_msg_handler, LOG_LEVEL_INF);
 /* Configuration macros */
 #define ENABLE_GET_UPTIME_PERIODIC      0  /* 1=Enable periodic GET_UPTIME requests, 0=Disable */
 #define GET_UPTIME_INTERVAL_MS          10000  /* Interval for GET_UPTIME requests (10 seconds) */
-#define SEND_PING_ON_INIT               1  /* 1=Send PING once after init, 0=Disable PING */
+#define SEND_PING_ON_INIT               0  /* 1=Send PING once after init, 0=Disable PING */
 
 /* External message handler state */
 typedef struct {
@@ -34,9 +34,7 @@ extern struct k_msgq external_rx_queue;
 extern struct k_msgq external_tx_queue;
 extern struct k_msgq spi_channel_queue;
 
-/**
- * Send PING message to WCEPCB
- */
+#if (SEND_PING_ON_INIT == 1)
 static void send_ping_message(void) {
     MSG_T ping_msg;
     msg_init(&ping_msg);
@@ -63,6 +61,7 @@ static void send_ping_message(void) {
         LOG_ERR("EXT_MSG: Failed to enqueue PING to external_tx_queue");
     }
 }
+#endif
 
 /**
  * Initialize external message handler

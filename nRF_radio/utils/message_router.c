@@ -8,7 +8,7 @@
 #include "message_router.h"
 #include "message.h"
 
-LOG_MODULE_REGISTER(message_router, LOG_LEVEL_DBG);
+LOG_MODULE_REGISTER(message_router, LOG_LEVEL_INF);
 
 /* External task queues - referenced from all modules */
 extern struct k_msgq main_task_queue;

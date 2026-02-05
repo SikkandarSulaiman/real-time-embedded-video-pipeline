@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define STATIC_IMAGE
+
 /**
  * Control Flow Coordinator
  * Handles control messages and external message routing

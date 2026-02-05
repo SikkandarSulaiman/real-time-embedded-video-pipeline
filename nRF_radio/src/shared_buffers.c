@@ -11,8 +11,8 @@
 LOG_MODULE_REGISTER(shared_buffers, LOG_LEVEL_DBG);
 
 /* Static buffer allocations - aligned for DMA */
-static uint8_t __aligned(4) buf_img0[SHARED_IMG_SIZE];
-static uint8_t __aligned(4) buf_img1[SHARED_IMG_SIZE];
+static uint8_t __aligned(64) buf_img0[SHARED_IMG_SIZE];
+static uint8_t __aligned(64) buf_img1[SHARED_IMG_SIZE];
 
 /* Buffer lookup table */
 static struct {

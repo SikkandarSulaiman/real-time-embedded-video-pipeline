@@ -9,6 +9,7 @@ HOST = socket.gethostbyname(socket.gethostname())
 if len(sys.argv) > 1:
     HOST = sys.argv[1]
 PORT = 65432
+MAX_FRAME_SIZE = 17180
 
 # Create a socket object
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -32,7 +33,15 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
         throughput = 0.0
         while True:
             data = client_socket.recv(4)
+            if not data or len(data) < 4:
+                print("Connection closed or incomplete header received")
+                break
             frame_size = int.from_bytes(data, byteorder='little')
+
+            if frame_size <= 0 or frame_size > MAX_FRAME_SIZE:
+                print(f'Invalid frame size {frame_size}, skipping')
+                continue
+                
             print(f'Receiving frame size {frame_size}')
             rx_start_time = time.time()
             data = b''
@@ -44,9 +53,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
             if start_time == 0:
                 start_time = time.perf_counter()
             bytes_in_period += len(data)
-            # print(f'SOI marker found at {data.find(b'\xFF\xD8')}')
-            # print(f'EOI marker found at {data.find(b'\xFF\xD9')}')
-            # client_socket.sendall(b"Message received!")
+            print(f'SOI marker found at {data.find(b'\xFF\xD8')}')
+            print(f'EOI marker found at {data.find(b'\xFF\xD9')}')
             image_data = numpy.frombuffer(data, dtype=numpy.uint8)
             image = cv2.imdecode(image_data, cv2.IMREAD_COLOR)
             frames_in_fps += 1

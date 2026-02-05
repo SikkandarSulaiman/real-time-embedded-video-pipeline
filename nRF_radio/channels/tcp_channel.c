@@ -37,6 +37,9 @@ K_MSGQ_DEFINE(tcp_channel_queue, MSG_SIZE, QUEUE_SIZE, 4);
 extern struct k_msgq control_flow_task_queue;
 extern struct k_msgq image_flow_task_queue;
 
+/* External buffer synchronizer queue */
+extern struct k_msgq buffer_synchronizer;
+
 /* TCP channel state */
 typedef struct {
     int socket_fd;
@@ -113,7 +116,12 @@ static int tcp_send(const uint8_t *data, uint32_t len) {
             return -1;
         }
     }
-    
+
+    if (len == 4) {
+        LOG_DBG("TCP: Header bytes: [0]=0x%02X [1]=0x%02X [2]=0x%02X [3]=0x%02X", 
+                data[0], data[1], data[2], data[3]);
+    }
+
     /* Send data */
     uint32_t total_sent = 0;
     while (total_sent < len) {
@@ -154,7 +162,7 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_SEND:
-            LOG_DBG("TCP: SEND command, len=%u", msg->p2);
+            LOG_DBG("TCP: SEND command (legacy), len=%u", msg->p2);
             msg->ack = -1;
             {
                 uint32_t len = msg->p2;
@@ -180,6 +188,37 @@ static void handle_exec(MSG_T *msg) {
                     msg->p2 = (uint16_t)len;
                 } else {
                     LOG_ERR("TCP: invalid send len %u", len);
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_SEND_QUEUE:
+            /* Check buffer_synchronizer for ready buffers and transmit */
+            LOG_DBG("TCP: SEND_QUEUE command");
+            msg->ack = -1;
+            {
+                MSG_T sync_msg;
+                if (k_msgq_get(&buffer_synchronizer, &sync_msg, K_FOREVER) == 0) {
+                    /* Got a buffer ready to transmit */
+                    uint8_t buf_idx = sync_msg.shared_buf.index;
+                    uint32_t size = sync_msg.shared_buf.size;
+                    
+                    const uint8_t *buffer_addr = shared_buf_get(buf_idx);
+                    if (buffer_addr && size > 0) {
+                        LOG_DBG("TCP: transmitting %u bytes from buffer %u (via synchronizer)", size, buf_idx);
+                        int rc = tcp_send(buffer_addr, size);
+                        
+                        /* Fill response message with shared_buf fields for IFC */
+                        msg->ack = (rc == 0) ? 1 : -1;
+                        msg->shared_buf.index = buf_idx;
+                        msg->shared_buf.size = size;
+                    } else {
+                        LOG_ERR("TCP: invalid buffer from synchronizer: idx=%u, size=%u", buf_idx, size);
+                        msg->ack = -1;
+                    }
+                } else {
+                    LOG_DBG("TCP: SEND_QUEUE - no buffer ready in synchronizer");
+                    msg->ack = 0;  /* No error, just nothing to send */
                 }
             }
             break;
@@ -212,7 +251,6 @@ static void tcp_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
     while (tcp_running) {
         /* Wait for messages (500ms timeout) */
         int ret = k_msgq_get(&tcp_channel_queue, &msg, K_MSEC(500));
-        
         if (ret != 0) {
             /* Timeout, continue */
             continue;

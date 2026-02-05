@@ -10,12 +10,15 @@
 #include <nrfx_clock.h>
 #endif
 
-#include "coordinators.h"
+#include "../coordinators/coordinators.h"
 #include "channel_api.h"
 #include "wifi_manager.h"
 #include "shared_buffers.h"
 #include "message.h"
 #include "gpio_handler.h"
+#ifdef STATIC_IMAGE
+#include "big_jpeg.h"
+#endif
 
 LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
 
@@ -27,6 +30,9 @@ extern struct k_msgq tcp_channel_queue;
 
 /* Main task queue for ACKs */
 K_MSGQ_DEFINE(main_task_queue, sizeof(MSG_T), 16, 4);
+
+/* Buffer synchronizer queue for SPI->TCP handoff */
+K_MSGQ_DEFINE(buffer_synchronizer, sizeof(MSG_T), 2, 4);
 
 static void send_command(struct k_msgq *queue, uint8_t dest_task, uint8_t cmd, uint8_t param)
 {
@@ -57,6 +63,9 @@ int main(void)
 	LOG_INF("                nRF Radio               ");
 	LOG_INF("========================================");
 	LOG_INF("Starting nRF Radio firmware...");
+#ifdef STATIC_IMAGE
+	LOG_INF("STATIC_IMAGE mode enabled - using fixed image data");
+#endif
 
 	/* Wait for WPA supplicant initialization */
 	k_sleep(K_SECONDS(2));
@@ -119,40 +128,46 @@ int main(void)
 
 	while (1) {
 		MSG_T msg;
+#ifdef STATIC_IMAGE
+		/* Use short timeout in STATIC_IMAGE mode for timer accuracy */
+		if (k_msgq_get(&main_task_queue, &msg, K_MSEC(10)) != 0) {
+#else
 		if (k_msgq_get(&main_task_queue, &msg, K_MSEC(500)) != 0) {
-			continue;
+#endif
+			/* Timeout - check timer and continue */
+			goto check_timer;
 		}
 
-		LOG_DBG("Main received ACK from task %u, cmd %u, param %u, ack %d",
-		        msg.src_task, msg.cmd, msg.param, msg.ack);
+		LOG_INF("Main received: src=0x%02X dest=0x%02X cmd=0x%02X param=0x%02X ack=%d",
+		        msg.src_task, msg.dest_task, msg.cmd, msg.param, msg.ack);
 
 		if (msg.ack == 0) {
+			LOG_WRN("Main: ignoring message with ack=0");
 			continue;
 		}
 
 		/* Track channel OPEN ACKs */
 		if (msg.cmd == CMD_EXEC && msg.param == PARAM_EXEC_OPEN) {
-			if (msg.src_task == TASK_SPI_CHANNEL) {
+			if (msg.dest_task == TASK_SPI_CHANNEL) {
 				spi_open_ack = (msg.ack > 0);
 				if (!spi_open_ack) {
 					LOG_ERR("SPI channel failed to open");
 				}
-			} else if (msg.src_task == TASK_TCP_CHANNEL) {
+			} else if (msg.dest_task == TASK_TCP_CHANNEL) {
 				tcp_open_ack = (msg.ack > 0);
 				if (!tcp_open_ack) {
 					LOG_WRN("TCP channel failed to open (will retry)");
 				}
 			}
 		}
-		
 		/* Track coordinator START ACKs */
 		else if (msg.cmd == CMD_START) {
-			if (msg.src_task == TASK_CONTROL_FLOW_COORD) {
+			if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
 				cfc_start_ack = (msg.ack > 0);
 				if (!cfc_start_ack) {
 					LOG_ERR("Control flow coordinator start failed");
 				}
-			} else if (msg.src_task == TASK_IMAGE_FLOW_COORD) {
+			} else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
 				ifc_start_ack = (msg.ack > 0);
 				if (!ifc_start_ack) {
 					LOG_ERR("Image flow coordinator start failed");
@@ -169,12 +184,41 @@ int main(void)
 			coordinators_started = true;
 		}
 
+check_timer:
 		/* System operational when all stages complete */
 		if (!system_operational && coordinators_started && cfc_start_ack && ifc_start_ack) {
 			system_operational = true;
 			LOG_INF("Stage 3 complete: Coordinators started successfully");
 			LOG_INF("------ALL SYSTEMS OPERATIONAL!------");
+			
+#ifdef STATIC_IMAGE
+			/* Start timer for static image benchmark mode */
+			LOG_INF("Starting STATIC_IMAGE timer (25ms period)");
+#endif
 		}
+		
+#ifdef STATIC_IMAGE
+		/* Static image benchmark: send IMAGE_READY every 25ms */
+		if (system_operational) {
+			static uint64_t last_image_time = 0;
+			uint64_t now = k_uptime_get();
+			
+			if (now - last_image_time >= 15) {
+				last_image_time = now;
+				
+				/* Send IMAGE_READY to IFC */
+				MSG_T ready_msg = {0};
+				ready_msg.src_task = TASK_MAIN;
+				ready_msg.dest_task = TASK_IMAGE_FLOW_COORD;
+				ready_msg.cmd = CMD_EXEC;
+				ready_msg.param = PARAM_EXEC_IMAGE_READY;
+				ready_msg.type = TYPE_CONTENT_DELIVERY;
+				ready_msg.val1_u32 = FIXED_IMAGE_SIZE;
+				ready_msg.priority = PRIO_NORMAL;
+				k_msgq_put(&image_flow_task_queue, &ready_msg, K_NO_WAIT);
+			}
+		}
+#endif
 	}
 
 	return 0;

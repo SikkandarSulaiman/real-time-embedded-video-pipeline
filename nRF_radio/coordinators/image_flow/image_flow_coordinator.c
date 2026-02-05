@@ -7,7 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include "shared_buffers.h"
-#include "coordinators.h"
+#include "../coordinators/coordinators.h"
 #include "../utils/message_router.h"
 #include "message.h"
 #include <stdbool.h>
@@ -35,37 +35,30 @@ extern struct k_msgq spi_channel_queue;
 extern struct k_msgq tcp_channel_queue;
 extern struct k_msgq control_flow_task_queue;
 
-/* Pipeline state - simplified */
+/* Frame state - tracks current frame transfer */
 typedef struct {
-    /* Frame info from control message */
-    uint32_t frame_size;
-    uint32_t bytes_remaining;
-    uint32_t bytes_received;  /* Track actual bytes received for verification */
+    /* Frame info */
+    uint32_t frame_size;       /* Image data size (without header) */
+    uint32_t total_size;       /* Total transfer size (header + image data) */
 
-    /* Double-buffer indices */
-    uint8_t rx_buf;      /* 0 or 1: which buffer to RX into */
-    uint8_t tx_buf;      /* 0 or 1: which buffer is being TX'd */
+    /* Separate RX and TX tracking */
+    uint32_t bytes_received;   /* Total bytes received from SPI */
+    uint32_t bytes_sent;       /* Total bytes sent via TCP */
+    uint8_t next_rx_buf;       /* Next buffer for SPI RX: 0 or 1 */
+    uint8_t next_tx_buf;       /* Next buffer for TCP TX: 0 or 1 */
 
-    /* Pipeline flags */
-    bool rx_pending;     /* RX request sent, waiting for completion */
-    bool tx_pending;     /* TX request sent, waiting for completion */
-    bool header_sent;    /* Header already transmitted */
-
-    /* Ready buffer for TX */
-    uint8_t ready_buf;   /* 0 or 1: buffer ready for TX */
-    uint32_t ready_size; /* Size of data in ready buffer */
-    bool has_ready;      /* Ready buffer available */
+    /* Frame lifecycle state */
+    bool frame_in_progress;    /* True when frame is actively being transferred */
 
     /* Timing */
-    uint64_t start_time_ms; /* Frame transfer start timestamp */
-} pipeline_t;
+    uint64_t start_time_ms;
+} frame_state_t;
 
 typedef struct {
-    bool streaming;
-    bool frame_in_progress;  /* True when actively processing a frame */
-    bool frame_pass_received; /* Flag set when FRAME_PASS received, cleared after pipeline starts */
-    pipeline_t pipe;
-    uint32_t frame_count;  /* Total frames received in this session */
+    bool streaming;            /* True when IFC is actively passing frames */
+    bool frame_pass_received;  /* Flag set when FRAME_PASS received, cleared after frame starts */
+    frame_state_t frame;       /* Current frame state */
+    uint32_t frame_count;      /* Total frames received in this session */
 } image_flow_state_t;
 
 static image_flow_state_t image_flow_state = {0};
@@ -75,162 +68,124 @@ static struct k_thread ifc_thread_data;
 static K_THREAD_STACK_DEFINE(ifc_thread_stack, IFC_THREAD_STACK_SIZE);
 static bool ifc_running = false;
 
-static void pipeline_reset(pipeline_t *p) {
-    memset(p, 0, sizeof(*p));
-    p->tx_buf = 0xFF;  /* No buffer in TX */
+static void frame_state_reset(frame_state_t *f) {
+    memset(f, 0, sizeof(*f));
 }
 
-static void request_chunk(pipeline_t *p, uint32_t size) {
+static void request_next_chunk(frame_state_t *f) {
+    if (f->bytes_received >= f->total_size) {
+        return;  /* All data received */
+    }
+
+    /* Calculate chunk size based on what's already received */
+    uint32_t bytes_remaining = f->total_size - f->bytes_received;
+    uint32_t chunk;
+
+    if (f->bytes_received == 0) {
+        chunk = 4;  /* Header - first chunk */
+        LOG_DBG("IFC: requesting HEADER (%u bytes) into RX buf %d", chunk, f->next_rx_buf);
+    } else {
+        chunk = (bytes_remaining > CHUNK_SIZE) ? CHUNK_SIZE : bytes_remaining;
+        LOG_DBG("IFC: requesting chunk %u bytes into RX buf %d (received=%u, total=%u)",
+                chunk, f->next_rx_buf, f->bytes_received, f->total_size);
+    }
+
+    /* Send request to SPI with buffer and size */
     MSG_T req;
     msg_init(&req);
     req.src_task = TASK_IMAGE_FLOW_COORD;
     req.dest_task = TASK_SPI_CHANNEL;
     req.cmd = CMD_EXEC;
-    req.param = PARAM_EXEC_RECV;
-    req.shared_buf.index = (p->rx_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
-    req.shared_buf.size = size;
-    req.p2 = (p->frame_size == p->bytes_remaining) ? 1 : 0;  /* First chunk if full frame remaining */
+    req.param = PARAM_EXEC_RECV_QUEUE;
+    req.shared_buf.index = (f->next_rx_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
+    req.shared_buf.size = chunk;
     req.priority = PRIO_NORMAL;
-    
     k_msgq_put(&spi_channel_queue, &req, K_NO_WAIT);
-    p->rx_pending = true;
-}
-
-static void send_chunk(pipeline_t *p, uint8_t buf_id, uint32_t size) {
-    MSG_T req;
-    msg_init(&req);
-    req.src_task = TASK_IMAGE_FLOW_COORD;
-    req.dest_task = TASK_TCP_CHANNEL;
-    req.cmd = CMD_EXEC;
-    req.param = PARAM_EXEC_SEND;
-    req.val1_u32 = buf_id;
-    req.p2 = size;
-    
-    k_msgq_put(&tcp_channel_queue, &req, K_NO_WAIT);
-    p->tx_pending = true;
-}
-
-static void send_header(pipeline_t *p, uint32_t frame_size) {
-    /* Send header from shared buffer */
-    MSG_T req;
-    msg_init(&req);
-    req.src_task = TASK_IMAGE_FLOW_COORD;
-    req.dest_task = TASK_TCP_CHANNEL;
-    req.cmd = CMD_EXEC;
-    req.param = PARAM_EXEC_SEND;
-    req.val1_u32 = frame_size;
-    req.p2 = 4;  /* 4 bytes for uint32_t */
-    
-    k_msgq_put(&tcp_channel_queue, &req, K_NO_WAIT);
-    p->tx_pending = true;
-}
-
-/* Pipeline driver - request chunk N while transmitting chunk N-1 */
-static void drive_pipeline(pipeline_t *p) {
-    /* Transmit ready buffer if TX is idle and we have data ready */
-    if (!p->tx_pending && p->has_ready) {
-        uint8_t buf_id = (p->ready_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
-        LOG_DBG("IFC: TX start - size=%u, buf=%d, remaining=%u", 
-                 p->ready_size, p->ready_buf, p->bytes_remaining);
-        send_chunk(p, buf_id, p->ready_size);
-        p->tx_buf = p->ready_buf;
-        p->has_ready = false;
-    }
-
-    /* Request next chunk if RX is idle and data remains */
-    LOG_DBG("IFC: bytes remaining %u, rx_pending=%d", p->bytes_remaining, p->rx_pending);
-    if (!p->rx_pending && p->bytes_remaining > 0) {
-        /* BUFFER COLLISION FIX: don't request into buffer that's still in TX */
-        if (p->tx_pending && p->rx_buf == p->tx_buf) {
-            LOG_DBG("IFC: Deferring RX request - RX buf=%d conflicts with TX buf=%d", 
-                     p->rx_buf, p->tx_buf);
-            /* Will retry after TX completes */
-        } else {
-            uint32_t chunk = (p->bytes_remaining > CHUNK_SIZE) ? CHUNK_SIZE : p->bytes_remaining;
-            LOG_DBG("IFC: requesting %u bytes into buf %d", chunk, p->rx_buf);
-            request_chunk(p, chunk);
-            p->bytes_remaining -= chunk;
-        }
-    }
 }
 
 /* Handler for CMD_EXEC operations */
 static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
-    pipeline_t *p = &state->pipe;
+    frame_state_t *f = &state->frame;
 
     switch (msg->param) {
         case PARAM_EXEC_IMAGE_READY:
-            /* Handle IMAGE_READY from CFC - store frame size, check if FRAME_PASS already received */
+            /* Handle IMAGE_READY - store frame size and start pipeline */
+            LOG_DBG("IFC: IMAGE_READY received, streaming=%d, frame_in_progress=%d", 
+                    state->streaming, state->frame.frame_in_progress);
+            
             if (!state->streaming) {
                 LOG_WRN("IFC: IMAGE_READY ignored - not streaming");
                 break;
             }
-            
-            if (state->frame_in_progress) {
+
+            if (state->frame.frame_in_progress) {
                 LOG_WRN("IFC: IMAGE_READY rejected - frame already in progress");
                 break;
             }
-            
+
             if (msg->type == TYPE_CONTENT_DELIVERY) {
                 uint32_t size = msg->val1_u32 & 0x00FFFFFF;
-                
+
                 if (size < MIN_JPEG_FRAME_SIZE || size > MAX_JPEG_FRAME_SIZE) {
                     LOG_ERR("IFC: IMAGE_READY: invalid frame size %u", size);
                     break;
                 }
-                
+
                 LOG_INF("IFC: IMAGE_READY: frame size=%u", size);
-                
-                /* Store frame size and reset pipeline */
-                pipeline_reset(&state->pipe);
-                state->pipe.frame_size = size;
-                state->pipe.bytes_remaining = size;
+
+                /* Store frame size and reset frame state */
+                frame_state_reset(&state->frame);
+                state->frame.frame_size = size;
+                state->frame.total_size = size + 4;  /* Add 4-byte header */
                 state->frame_count++;
-                state->frame_in_progress = true;
-                
+
                 /* Record start time */
-                state->pipe.start_time_ms = k_uptime_get();
-                
-                /* Check if FRAME_PASS already received */
+                state->frame.start_time_ms = k_uptime_get();
+
+#ifdef STATIC_IMAGE
+                /* Static image mode: start immediately, no FRAME_PASS needed */
+                LOG_INF("IFC: STATIC_IMAGE mode - starting frame transfer");
+                state->frame.frame_in_progress = true;  /* Mark frame active */
+
+                /* Request first chunk (header) */
+                request_next_chunk(&state->frame);
+#else
+                /* Normal mode: wait for FRAME_PASS */
                 if (state->frame_pass_received) {
-                    LOG_INF("IFC: IMAGE_READY: FRAME_PASS already received, starting pipeline immediately");
+                    LOG_INF("IFC: IMAGE_READY: FRAME_PASS already received, starting transfer");
                     state->frame_pass_received = false;
-                    
-                    /* Send TCP header */
-                    send_header(&state->pipe, state->pipe.frame_size);
-                    state->pipe.header_sent = true;
-                    
-                    /* Start pipeline */
-                    drive_pipeline(&state->pipe);
+                    state->frame.frame_in_progress = true;  /* Mark frame active */
+
+                    /* Request first chunk */
+                    request_next_chunk(&state->frame);
                 } else {
-                    LOG_DBG("IFC: IMAGE_READY: waiting for FRAME_PASS from image data ready interrupt");
+                    LOG_DBG("IFC: IMAGE_READY: waiting for FRAME_PASS");
                 }
+#endif
             }
             break;
 
         case PARAM_EXEC_FRAME_PASS:
-            /* Handle FRAME_PASS from image data ready ISR - check if IMAGE_READY already received */
+            /* Handle FRAME_PASS from image data ready ISR */
             if (!state->streaming) {
                 LOG_WRN("IFC: FRAME_PASS ignored - not streaming");
                 break;
             }
-            
+
             if (msg->ack != 0) {
                 /* This is a response/acknowledgment from CFC - ignore */
                 LOG_DBG("IFC: FRAME_PASS ack received, ignoring");
                 break;
             }
-            
+
             /* Check if IMAGE_READY already prepared frame */
-            if (state->frame_in_progress && state->pipe.frame_size > 0) {
-                LOG_INF("IFC: FRAME_PASS: IMAGE_READY already received, starting pipeline (size=%u)", state->pipe.frame_size);
-                
-                /* Send TCP header */
-                send_header(&state->pipe, state->pipe.frame_size);
-                state->pipe.header_sent = true;
-                
-                /* Start pipeline */
-                drive_pipeline(&state->pipe);
+            if (state->frame.frame_size > 0 && !state->frame.frame_in_progress) {
+                LOG_INF("IFC: FRAME_PASS: IMAGE_READY already received, starting transfer (size=%u)", state->frame.frame_size);
+
+                state->frame.frame_in_progress = true;  /* Mark frame active */
+
+                /* Request first chunk */
+                request_next_chunk(&state->frame);
             } else {
                 /* IMAGE_READY not received yet - set flag to trigger when it arrives */
                 LOG_DBG("IFC: FRAME_PASS: received before IMAGE_READY, setting flag");
@@ -238,8 +193,8 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
             }
             break;
 
-        case PARAM_EXEC_RECV:
-            /* Handle SPI RX completion */
+        case PARAM_EXEC_RECV_QUEUE:
+            /* Handle SPI RX completion - buffer already pushed to synchronizer */
             if (!state->streaming || msg->ack == 0) {
                 break;
             }
@@ -247,70 +202,82 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
             if (msg->ack < 0) {
                 LOG_ERR("IFC: SPI RX failed");
                 state->streaming = false;
-                state->frame_in_progress = false;
-                pipeline_reset(p);
+                state->frame.frame_in_progress = false;
+                frame_state_reset(f);
                 break;
             }
 
-            p->rx_pending = false;
-            uint32_t chunk_size = msg->p2;
-            LOG_DBG("IFC: received chunk %u bytes on buf%d", chunk_size, p->rx_buf);
+            uint32_t rx_size = msg->shared_buf.size;
+            uint8_t buf_idx = msg->shared_buf.index;
 
-            /* Store received chunk as ready for TX */
-            p->ready_buf = p->rx_buf;
-            p->ready_size = chunk_size;
-            p->has_ready = true;
-            p->bytes_received += chunk_size;  /* Track total received */
-            
-            /* BUFFER COLLISION FIX: Switch RX buffer ONLY if safe */
-            /* We can only flip if the other buffer is not in use by TX */
-            uint8_t next_rx_buf = (p->rx_buf == 0) ? 1 : 0;
-            if (p->tx_pending && next_rx_buf == p->tx_buf) {
-                LOG_WRN("IFC: *** BUFFER COLLISION PREVENTED! *** Cannot flip RX=%d to %d (TX buf=%d still pending)", 
-                         p->rx_buf, next_rx_buf, p->tx_buf);
-                /* Don't flip buffer - will reuse same buffer after TX completes */
-            } else {
-                p->rx_buf = next_rx_buf;
-                LOG_DBG("IFC: RX buffer flipped to %d", p->rx_buf);
-            }
+            /* Update bytes received */
+            f->bytes_received += rx_size;
+            LOG_DBG("IFC: SPI completed RX of %u bytes into buf %u (total received=%u/%u)",
+                    rx_size, buf_idx, f->bytes_received, f->total_size);
 
-            /* Continue pipeline */
-            drive_pipeline(p);
+            /* Toggle RX buffer after successful receive */
+            f->next_rx_buf = 1 - f->next_rx_buf;
+            LOG_DBG("IFC: next RX buffer toggled to %u", f->next_rx_buf);
+
+            /* Request TCP to transmit from synchronizer */
+            MSG_T req;
+            msg_init(&req);
+            req.src_task = TASK_IMAGE_FLOW_COORD;
+            req.dest_task = TASK_TCP_CHANNEL;
+            req.cmd = CMD_EXEC;
+            req.param = PARAM_EXEC_SEND_QUEUE;
+            req.priority = PRIO_NORMAL;
+            k_msgq_put(&tcp_channel_queue, &req, K_NO_WAIT);
+
+            /* DON'T request next chunk here - wait for TX to complete first to avoid race */
             break;
 
-        case PARAM_EXEC_SEND:
-            /* Handle TCP TX completion */
-            if (!state->streaming || msg->ack == 0) {
+        case PARAM_EXEC_SEND_QUEUE:
+            /* Handle TCP TX completion - just track bytes sent */
+            if (!state->streaming) {
+                break;
+            }
+
+            /* ack=0 means no buffer was available in synchronizer, not an error */
+            if (msg->ack == 0) {
+                LOG_DBG("IFC: SEND_QUEUE - no buffer ready");
                 break;
             }
 
             if (msg->ack < 0) {
                 LOG_ERR("IFC: TCP TX failed");
                 state->streaming = false;
-                state->frame_in_progress = false;
-                pipeline_reset(p);
+                state->frame.frame_in_progress = false;
+                frame_state_reset(f);
                 break;
             }
 
-            p->tx_pending = false;
+            /* Update bytes sent using shared_buf fields */
+            {
+                uint32_t tx_size = msg->shared_buf.size;
+                uint8_t tx_buf_idx = msg->shared_buf.index;
+                f->bytes_sent += tx_size;
+                LOG_DBG("IFC: TCP completed TX of %u bytes from buf %u (total sent=%u/%u)",
+                        tx_size, tx_buf_idx, f->bytes_sent, f->total_size);
+
+                /* Toggle TX buffer after TX completes */
+                f->next_tx_buf = 1 - f->next_tx_buf;
+                LOG_DBG("IFC: next TX buffer toggled to %u", f->next_tx_buf);
+            }
 
             /* Check if frame transfer is complete */
-            if (p->bytes_remaining == 0 && !p->rx_pending) {
+            if (f->bytes_sent >= f->total_size) {
                 uint64_t end_time_ms = k_uptime_get();
-                uint64_t elapsed_ms = end_time_ms - p->start_time_ms;
-                
-                /* Verify received size matches expected */
-                if (p->bytes_received != p->frame_size) {
-                    LOG_ERR("IFC: Frame size mismatch! Expected=%u, Received=%u", 
-                             p->frame_size, p->bytes_received);
-                }
-                
-                LOG_INF("IFC: frame %u complete (%u bytes) in %llums", 
-                        state->frame_count, p->bytes_received, elapsed_ms);
+                uint64_t elapsed_ms = end_time_ms - f->start_time_ms;
 
-                /* Clear frame in progress flag */
-                state->frame_in_progress = false;
+                LOG_INF("IFC: frame %u complete (%u bytes) in %llums",
+                        state->frame_count, f->bytes_sent, elapsed_ms);
 
+                /* Mark frame as complete */
+                state->frame.frame_in_progress = false;
+                LOG_INF("IFC: frame_in_progress cleared, ready for next frame");
+
+#ifndef STATIC_IMAGE
                 /* Acknowledge FRAME_PASS back to CFC to indicate completion */
                 MSG_T ack_msg;
                 msg_init(&ack_msg);
@@ -318,14 +285,16 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 ack_msg.dest_task = TASK_CONTROL_FLOW_COORD;
                 ack_msg.cmd = CMD_EXEC;
                 ack_msg.param = PARAM_EXEC_FRAME_PASS;
-                ack_msg.ack = 1;  /* Positive acknowledgment */
+                ack_msg.ack = 1;
                 k_msgq_put(&control_flow_task_queue, &ack_msg, K_NO_WAIT);
+#endif
 
-                pipeline_reset(p);
+                frame_state_reset(f);
             } else {
-                /* Continue pipeline - transmit any ready RX data */
-                drive_pipeline(p);
+                /* Frame not complete - request next chunk now that buffer is free */
+                request_next_chunk(f);
             }
+            /* Note: No need to request more chunks - SPI side handles that */
             break;
 
         default:
@@ -339,7 +308,7 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
     ARG_UNUSED(arg1);
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
-    
+
     image_flow_state_t *state = &image_flow_state;
     MSG_T msg;
 
@@ -365,7 +334,7 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
                 /* Handle START - begin streaming */
                 LOG_INF("IFC: START streaming");
                 state->streaming = true;
-                pipeline_reset(&state->pipe);
+                frame_state_reset(&state->frame);
                 msg.ack = 1;
                 break;
 
@@ -373,8 +342,8 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
                 /* Handle STOP - stop streaming */
                 LOG_INF("IFC: STOP streaming");
                 state->streaming = false;
-                state->frame_in_progress = false;
-                pipeline_reset(&state->pipe);
+                state->frame.frame_in_progress = false;
+                frame_state_reset(&state->frame);
                 msg.ack = 1;
                 break;
 
@@ -414,7 +383,7 @@ int image_flow_coordinator_init(void) {
                     image_flow_coordinator_thread,
                     NULL, NULL, NULL,
                     IFC_THREAD_PRIORITY, 0, K_NO_WAIT);
-    
+
     k_thread_name_set(&ifc_thread_data, "image_flow");
 
     LOG_INF("IFC: Image flow coordinator initialized");

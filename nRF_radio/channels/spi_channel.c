@@ -15,8 +15,15 @@
 #include "../utils/message_router.h"
 #include "../coordinators/control_flow/gpio_handler.h"
 #include <string.h>
+#include "../coordinators/coordinators.h"
+#ifdef STATIC_IMAGE
+#include "../include/big_jpeg.h"
+#endif
 
-LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_DBG);
+/* External buffer synchronizer queue */
+extern struct k_msgq buffer_synchronizer;
+
+LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_INF);
 
 /* GPIO Configuration - TX Ready signal */
 #define TX_READY_GPIO_NODE DT_NODELABEL(tx_ready_signal)
@@ -262,7 +269,7 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_RECV:
-            LOG_DBG("SPI: RECV command, size=%u", msg->shared_buf.size);
+            LOG_DBG("SPI: RECV command (legacy), size=%u", msg->shared_buf.size);
             msg->ack = -1;
             {
                 uint32_t req_len = msg->shared_buf.size;
@@ -280,27 +287,92 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_RECV_QUEUE:
-            /* Receive control message from WCEPCB and enqueue to external_rx_queue */
-            LOG_DBG("SPI: RECV_QUEUE command (GPIO triggered)");
+            /* Receive into buffer and push to synchronizer for image data pipeline */
+            LOG_DBG("SPI: RECV_QUEUE command (image pipeline)");
             msg->ack = -1;
             {
-                MSG_T rx_msg;
+                uint32_t req_len = msg->shared_buf.size;
+                uint8_t *buffer_addr = shared_buf_get(msg->shared_buf.index);
+
+                LOG_DBG("SPI: REQ_LEN=%u for buffer index %u address %p", req_len, msg->shared_buf.index, (void*)buffer_addr);
                 
-                /* Receive directly into rx_msg */
-                int rc = spi_recv((uint8_t*)&rx_msg, sizeof(MSG_T));
-                
-                if (rc == 0) {
-                    /* Enqueue to external_rx_queue for CFC to process */
-                    if (k_msgq_put(&external_rx_queue, &rx_msg, K_NO_WAIT) == 0) {
-                        LOG_DBG("SPI: Control message received and queued (msg_id=0x%08X)", rx_msg.msg_id);
-                        msg->ack = 1;  /* Success - will be routed back to CFC */
+                if (buffer_addr && req_len > 0) {
+#ifdef STATIC_IMAGE
+                    /* Static image mode: handle header and image data */
+                    static uint32_t offset = 0;
+                    
+                    LOG_DBG("SPI: RECV_QUEUE req_len=%u, buf_idx=%u", req_len, msg->shared_buf.index);
+                    
+                    /* CRITICAL: Check if synchronizer has space BEFORE filling buffer */
+                    while (k_msgq_num_used_get(&buffer_synchronizer) >= 2) {
+                        LOG_DBG("SPI: buffer_synchronizer full (2/2), waiting for TCP to consume...");
+                        k_msleep(1);  /* Wait for TCP to dequeue */
+                    }
+                    LOG_DBG("SPI: synchronizer has space, proceeding with buffer fill");
+                    
+                    if (req_len == 4) {
+                        /* First chunk: Generate 4-byte header with frame size */
+                        buffer_addr[0] = (FIXED_IMAGE_SIZE) & 0xFF;
+                        buffer_addr[1] = (FIXED_IMAGE_SIZE >> 8) & 0xFF;
+                        buffer_addr[2] = (FIXED_IMAGE_SIZE >> 16) & 0xFF;
+                        buffer_addr[3] = (FIXED_IMAGE_SIZE >> 24) & 0xFF;
+                        
+                        LOG_INF("SPI: Generated header: [0]=0x%02X [1]=0x%02X [2]=0x%02X [3]=0x%02X (FIXED_IMAGE_SIZE=%u)",
+                                buffer_addr[0], buffer_addr[1], buffer_addr[2], buffer_addr[3], FIXED_IMAGE_SIZE);
+                        
+                        msg->ack = 1;
+                        offset = 0;  /* Reset offset for image data */
                     } else {
-                        LOG_ERR("SPI: Failed to enqueue to external_rx_queue (queue full?)");
+                        /* Subsequent chunks: memcpy image data */
+                        uint32_t copy_len = req_len;
+                        if (offset + copy_len > FIXED_IMAGE_SIZE) {
+                            copy_len = FIXED_IMAGE_SIZE - offset;
+                        }
+                        
+                        if (copy_len > 0) {
+                            memcpy(buffer_addr, &fixed_image_data[offset], copy_len);
+                            offset += copy_len;
+                            msg->ack = 1;
+                            LOG_DBG("SPI: memcpy %u bytes (offset=%u) into buffer %u", 
+                                    copy_len, offset - copy_len, msg->shared_buf.index);
+                        } else {
+                            msg->ack = -1;
+                        }
+                    }
+                    
+                    /* Push to buffer_synchronizer (should never block since we checked space) */
+                    if (msg->ack > 0) {
+                        MSG_T sync_msg = {0};
+                        sync_msg.shared_buf.index = msg->shared_buf.index;
+                        sync_msg.shared_buf.size = req_len;
+                        int ret = k_msgq_put(&buffer_synchronizer, &sync_msg, K_NO_WAIT);
+                        if (ret != 0) {
+                            LOG_ERR("SPI: Failed to enqueue to synchronizer (should never happen!)");
+                            msg->ack = -1;
+                        } else {
+                            /* Keep shared_buf fields in ACK for IFC tracking */
+                            msg->shared_buf.size = req_len;
+                        }
+                    }
+#else
+                    LOG_DBG("SPI: receiving %u bytes into shared buffer %u", req_len, msg->shared_buf.index);
+                    int rc = spi_recv(buffer_addr, req_len);
+                    
+                    if (rc == 0) {
+                        msg->ack = 1;
+                        msg->shared_buf.size = req_len;  /* Keep in shared_buf for IFC */
+                        
+                        /* Push to buffer_synchronizer for TCP to consume */
+                        MSG_T sync_msg = {0};
+                        sync_msg.payload[0] = msg->shared_buf.index;
+                        sync_msg.p2 = req_len;
+                        k_msgq_put(&buffer_synchronizer, &sync_msg, K_NO_WAIT);
+                    } else {
                         msg->ack = -1;
                     }
+#endif
                 } else {
-                    LOG_ERR("SPI: RECV_QUEUE failed (rc=%d)", rc);
-                    msg->ack = -1;
+                    LOG_ERR("SPI: invalid recv buffer");
                 }
             }
             break;
