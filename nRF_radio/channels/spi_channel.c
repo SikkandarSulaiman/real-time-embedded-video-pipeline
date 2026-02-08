@@ -158,7 +158,7 @@ static int spi_send(const uint8_t *data, uint32_t len) {
     
     /* Generate single falling-edge pulse for STM32 (pin is HIGH by default) */
     gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* HIGH->LOW: triggers STM32 falling-edge interrupt */
-    k_usleep(1000);  /* Small delay before SPI transfer */
+    k_sleep(K_MSEC(4));  /* Hold LOW for 4 ms to ensure STM32 detects it */
     int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
     gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Return to HIGH (idle state) immediately */
     

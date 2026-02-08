@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define STATIC_IMAGE
+// #define STATIC_IMAGE
 
 /**
  * Control Flow Coordinator
