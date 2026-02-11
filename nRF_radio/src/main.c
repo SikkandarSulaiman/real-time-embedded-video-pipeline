@@ -16,7 +16,7 @@
 #include "shared_buffers.h"
 #include "message.h"
 #include "gpio_handler.h"
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
 #include "big_jpeg.h"
 #endif
 
@@ -63,8 +63,8 @@ int main(void)
 	LOG_INF("                nRF Radio               ");
 	LOG_INF("========================================");
 	LOG_INF("Starting nRF Radio firmware...");
-#ifdef STATIC_IMAGE
-	LOG_INF("STATIC_IMAGE mode enabled - using fixed image data");
+#ifdef nRF_STATIC_IMAGE
+	LOG_INF("nRF_STATIC_IMAGE mode enabled - using fixed image data");
 #endif
 
 	/* Wait for WPA supplicant initialization */
@@ -128,8 +128,8 @@ int main(void)
 
 	while (1) {
 		MSG_T msg;
-#ifdef STATIC_IMAGE
-		/* Use short timeout in STATIC_IMAGE mode for timer accuracy */
+#ifdef nRF_STATIC_IMAGE
+		/* Use short timeout in nRF_STATIC_IMAGE mode for timer accuracy */
 		if (k_msgq_get(&main_task_queue, &msg, K_MSEC(10)) != 0) {
 #else
 		if (k_msgq_get(&main_task_queue, &msg, K_MSEC(500)) != 0) {
@@ -191,13 +191,13 @@ check_timer:
 			LOG_INF("Stage 3 complete: Coordinators started successfully");
 			LOG_INF("------ALL SYSTEMS OPERATIONAL!------");
 			
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
 			/* Start timer for static image benchmark mode */
-			LOG_INF("Starting STATIC_IMAGE timer (25ms period)");
+			LOG_INF("Starting nRF_STATIC_IMAGE timer (25ms period)");
 #endif
 		}
 		
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
 		/* Static image benchmark: send IMAGE_READY every 25ms */
 		if (system_operational) {
 			static uint64_t last_image_time = 0;

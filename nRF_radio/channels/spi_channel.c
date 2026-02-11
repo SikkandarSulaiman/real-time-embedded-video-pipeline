@@ -16,7 +16,7 @@
 #include "../coordinators/control_flow/gpio_handler.h"
 #include <string.h>
 #include "../coordinators/coordinators.h"
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
 #include "../include/big_jpeg.h"
 #endif
 
@@ -297,7 +297,7 @@ static void handle_exec(MSG_T *msg) {
                 LOG_DBG("SPI: REQ_LEN=%u for buffer index %u address %p", req_len, msg->shared_buf.index, (void*)buffer_addr);
                 
                 if (buffer_addr && req_len > 0) {
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
                     /* Static image mode: handle header and image data */
                     static uint32_t offset = 0;
                     

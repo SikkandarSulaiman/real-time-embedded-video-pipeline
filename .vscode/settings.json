@@ -9,5 +9,8 @@
     },
     "nrf-connect.applications": [
         "${workspaceFolder}\\nRF_radio"
+    ],
+    "nrf-connect.buildArgs": [
+        "-j16"
     ]
 }

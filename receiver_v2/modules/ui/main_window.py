@@ -88,6 +88,7 @@ class WifiCamHostGUI(QMainWindow):
         self.stats_cumulative_bytes = 0
         self.stats_cumulative_start_time = time.time()
         self.stats_socket_connected = False
+        self.stats_updated = False  # Flag to track when stats change
 
         # Initialize components
         self.client: Optional[BaseSocketClient] = None
@@ -520,37 +521,41 @@ class WifiCamHostGUI(QMainWindow):
             self.stats_last_second_frames = 0
             self.stats_last_second_bytes = 0
             self.stats_last_time = current_time
+            self.stats_updated = True  # Mark that stats were updated
 
     def _draw_stats_overlay(self, pixmap: QPixmap) -> QPixmap:
         """Draw statistics overlay on pixmap."""
-        # Create a copy to draw on
-        pm_with_overlay = QPixmap(pixmap)
-        painter = QPainter(pm_with_overlay)
+        # Temporarily disabled - return original pixmap without overlay
+        return pixmap
         
-        # Calculate cumulative averages
-        cumulative_elapsed = time.time() - self.stats_cumulative_start_time
-        avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
-        avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
-        
-        # Set text color based on connection status
-        text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
-        
-        # Set font
-        font = QFont("Monospace", 5, QFont.Bold)
-        painter.setFont(font)
-        painter.setPen(text_color)
-        
-        # Draw statistics text
-        x, y = 5, 10
-        line_height = 12
-        
-        painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
-        painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
-        painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
-        painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
-        
-        painter.end()
-        return pm_with_overlay
+        # # Create a copy to draw on
+        # pm_with_overlay = QPixmap(pixmap)
+        # painter = QPainter(pm_with_overlay)
+        # 
+        # # Calculate cumulative averages
+        # cumulative_elapsed = time.time() - self.stats_cumulative_start_time
+        # avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
+        # avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
+        # 
+        # # Set text color based on connection status
+        # text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
+        # 
+        # # Set font
+        # font = QFont("Monospace", 5, QFont.Bold)
+        # painter.setFont(font)
+        # painter.setPen(text_color)
+        # 
+        # # Draw statistics text
+        # x, y = 5, 10
+        # line_height = 12
+        # 
+        # painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
+        # painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
+        # painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
+        # painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
+        # 
+        # painter.end()
+        # return pm_with_overlay
     
     def _display_jpeg_frame(self, jpeg_bytes: bytes) -> None:
         """Display JPEG frame directly from bytes."""
@@ -558,10 +563,14 @@ class WifiCamHostGUI(QMainWindow):
             # Load JPEG directly from bytes into QPixmap
             pm = QPixmap()
             if pm.loadFromData(jpeg_bytes, "JPG"):
-                # Draw overlay
+                # Draw overlay (currently disabled)
                 pm_with_overlay = self._draw_stats_overlay(pm)
                 self.video_label.setPixmap(pm_with_overlay)
-                self._log(f"[JPEG] Displayed {len(jpeg_bytes)} bytes ({pm.width()}x{pm.height()})")
+                
+                # Log only when stats update (every ~1 second)
+                if self.stats_updated:
+                    self._log(f"[JPEG] RX: {len(jpeg_bytes)} B | Frame: {self.stats_frame_count} | FPS: {self.stats_current_fps:.1f} | Throughput: {self.stats_current_throughput:.0f} kbps")
+                    self.stats_updated = False
             else:
                 self._log(f"[JPEG][ERR] Failed to load JPEG from {len(jpeg_bytes)} bytes")
                 

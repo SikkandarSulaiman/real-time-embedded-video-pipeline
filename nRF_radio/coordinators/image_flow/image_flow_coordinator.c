@@ -142,9 +142,9 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 /* Record start time */
                 state->frame.start_time_ms = k_uptime_get();
 
-#ifdef STATIC_IMAGE
+#ifdef nRF_STATIC_IMAGE
                 /* Static image mode: start immediately, no FRAME_PASS needed */
-                LOG_INF("IFC: STATIC_IMAGE mode - starting frame transfer");
+                LOG_INF("IFC: nRF_STATIC_IMAGE mode - starting frame transfer");
                 state->frame.frame_in_progress = true;  /* Mark frame active */
 
                 /* Request first chunk (header) */
@@ -277,7 +277,7 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 state->frame.frame_in_progress = false;
                 LOG_INF("IFC: frame_in_progress cleared, ready for next frame");
 
-#ifndef STATIC_IMAGE
+#ifndef nRF_STATIC_IMAGE
                 /* Acknowledge FRAME_PASS back to CFC to indicate completion */
                 MSG_T ack_msg;
                 msg_init(&ack_msg);
