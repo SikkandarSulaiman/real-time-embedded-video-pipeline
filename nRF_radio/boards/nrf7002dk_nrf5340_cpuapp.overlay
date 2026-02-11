@@ -18,7 +18,8 @@
     gpio_inputs {
         compatible = "gpio-keys";
         spiready: spi_ready_signal {
-            gpios = <&gpio0 30 (GPIO_PULL_UP)>;
+            /* NOTE: Avoid nRF7002 pins (e.g., P0.30 is used by nRF7002 coexistence STATUS0). */
+            gpios = <&gpio0 19 (GPIO_PULL_UP)>;
             label = "SPI slave data ready signal";
         };
     };

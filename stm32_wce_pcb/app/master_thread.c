@@ -5,6 +5,7 @@
 #include "ov5640_hal_adapter.h"
 #include "utils.h"
 #include <string.h>
+#include "big_jpeg.h"
 
 extern TIM_HandleTypeDef htim2;
 
@@ -36,8 +37,6 @@ static uint32_t cycle_num = 0;
 
 static void Camera_Init_Sequence(void)
 {
-    HAL_TIM_Base_Start(&htim2);
-
     ov5640_hw_init();
     while (ov5640_init())
     {
@@ -71,62 +70,33 @@ void MasterThread(void *argument)
         return;
     }
 
-    Camera_Init_Sequence();
-    uprintf("%s:%d, Pipeline started: 3 buffers, %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
+    HAL_TIM_Base_Start(&htim2);
+    // Camera_Init_Sequence();
+    osDelay(5000); // Wait for other modules to initialize
+    OV5640_LED(0);
+    osDelay(5000);
+    OV5640_LED(1);
+    memcpy(jpeg_buffer_mem0, fixed_image_data, FIXED_IMAGE_SIZE);
+    memcpy(jpeg_buffer_mem1, fixed_image_data, FIXED_IMAGE_SIZE);
+    jpeg_sizes[0] = FIXED_IMAGE_SIZE;
+    jpeg_sizes[1] = FIXED_IMAGE_SIZE;
+    uprintf("%s:%d, Static Pipeline started: %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
     osEventFlagsClear(master_event_flags, 0xFFFFFFFF);
     
     while (1) {
         cycle_start = HAL_GetTick();
         osEventFlagsClear(master_event_flags, EVT_CAPTURE_DONE | EVT_JPEG_DONE | EVT_TX_DONE);
-        
-        /* Calculate buffer indices for this cycle - 2 JPEG buffers with 1-cycle TX lag */
-        uint8_t cap_buf = cycle_num % FRAME_BUFFER_COUNT;
-        uint8_t jpeg_in = (cycle_num + FRAME_BUFFER_COUNT - 1) % FRAME_BUFFER_COUNT;
-        uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1→buf0, 2→buf1, 3→buf0 */
-        uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2→buf0, 3→buf1 */
-        
-        /* Start workers */
-        set_flags = EVT_CAPTURE_START;
-        expected_flags = EVT_CAPTURE_DONE;
-        current_capture_buf = framebuffer[cap_buf];
-        
-        /* JPEG compression pipeline */
-        if (cycle_num > 0) {
-#if 1
-            set_flags |= EVT_JPEG_START;
-            expected_flags |= EVT_JPEG_DONE;
-#endif
-            current_jpeg_src_buf = framebuffer[jpeg_in];
-            current_jpeg_dst_buf = jpeg_buffer[jpeg_out];
-        }
-        
-        /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */
-        if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
-#if 1
-            set_flags |= EVT_TX_START;
-            expected_flags |= EVT_TX_DONE;
-#endif
-            current_tx_buf = jpeg_buffer[tx_buf];
-            current_tx_size = jpeg_sizes[tx_buf];
-        }
 
-        osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
-        if (set_flags & EVT_JPEG_START) {
-            osEventFlagsSet(master_event_flags, EVT_JPEG_START);
-        }
-        if (set_flags & EVT_TX_START) {
-            osDelay(5);
-            osEventFlagsSet(master_event_flags, EVT_TX_START);
-        }
+        /* Start workers */
+        set_flags = EVT_TX_START;
+        expected_flags = EVT_TX_DONE;
+        current_tx_buf = jpeg_buffer[0];
+        current_tx_size = jpeg_sizes[0];
+
+        osEventFlagsSet(master_event_flags, EVT_TX_START);
+        osThreadYield();
         flags = osEventFlagsWait(master_event_flags, expected_flags, osFlagsWaitAll, PIPELINE_CYCLE_MS);
         cycle_time = HAL_GetTick() - cycle_start;
-
-        /* Store JPEG size */
-        if (cycle_num > 0 && (flags & EVT_JPEG_DONE)) {
-            jpeg_sizes[jpeg_out] = current_jpeg_size;
-        }
-
-        memset(current_tx_buf, 0, current_tx_size);
         
         /* Log cycle completion */
         if (flags & osFlagsError) {

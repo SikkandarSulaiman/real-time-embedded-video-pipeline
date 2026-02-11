@@ -45,7 +45,7 @@ LOG_MODULE_REGISTER(app_main, LOG_LEVEL_DBG);
 #define EVT_TCP_DONE     BIT(3)
 
 /* Double buffer for simultaneous RX/TX */
-#define BUFFER_SIZE 20480
+#define BUFFER_SIZE 17180
 #define BUFFER_COUNT 2
 static uint8_t __aligned(4) data_buffer[BUFFER_COUNT][BUFFER_SIZE];
 #define CHUNK_SIZE 4096
@@ -245,6 +245,10 @@ int main(void)
 
 	LOG_INF("=== Master Thread: Starting Pipeline ===");
 
+	while (1) {
+		k_sleep(K_SECONDS(1));
+	}
+
 	return 0;
 }
 
@@ -258,6 +262,7 @@ static void spi_thread_main(void *arg1, void *arg2, void *arg3)
 	ARG_UNUSED(arg2);
 	ARG_UNUSED(arg3);
 
+	k_sleep(K_SECONDS(10));  /* Allow main to finish setup */
 	LOG_INF("SPI thread started (continuous mode with message queue)");
 
 #if ENABLE_WIFI_TCP
@@ -286,8 +291,11 @@ static void spi_thread_main(void *arg1, void *arg2, void *arg3)
 		for (size_t offset = 0; offset < BUFFER_SIZE; offset += CHUNK_SIZE) {
 
 			while (gpio_pin_get_dt(&spi_ready) != 0) {
-				k_sleep(K_MSEC(1));
+				LOG_INF("SPI RX: Waiting for ready GPIO LOW. Current GPIO state: %d", gpio_pin_get_dt(&spi_ready));
+				k_sleep(K_SECONDS(1));
 			}
+
+			rx_buf.len = (BUFFER_SIZE - offset < CHUNK_SIZE) ? BUFFER_SIZE - offset : CHUNK_SIZE;
 
 			/* Read 4KB chunk */
 			uint8_t *buf_start = current_buffer + offset;
