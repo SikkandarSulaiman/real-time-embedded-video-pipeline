@@ -23,6 +23,7 @@ from ..config import (
     MAX_FRAME_SIZE
 )
 
+FRAME_HEADER_SIZE = 3  # 3 bytes for frame size
 
 class TcpServer(BaseSocketClient):
     """
@@ -163,7 +164,7 @@ class TcpServer(BaseSocketClient):
                 # Frame protocol: 4-byte size (little-endian) + frame_data
                 # Step 1: Receive 4-byte frame size (uint32_t from nRF)
                 print("[TCP Server] Waiting for frame size (4 bytes)...")
-                size_bytes = self._recv_exact(4)
+                size_bytes = self._recv_exact(FRAME_HEADER_SIZE)
 
                 if size_bytes is None:
                     print("[TCP Server] Failed to receive frame size")
@@ -172,7 +173,7 @@ class TcpServer(BaseSocketClient):
                 print(f"[TCP Server] Received frame size bytes: " + ' '.join(f'{b:02X}' for b in size_bytes))
                 
                 # Convert 4-byte little-endian to integer (matches nRF uint32_t)
-                frame_size = int.from_bytes(size_bytes, byteorder='little', signed=False)
+                frame_size = int.from_bytes(size_bytes, byteorder='big', signed=False)
                 print(f"[TCP Server] Expecting Frame size: {frame_size} bytes")
 
                 # Validate frame size

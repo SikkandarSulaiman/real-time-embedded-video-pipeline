@@ -86,8 +86,13 @@ class WifiCamHostGUI(QMainWindow):
         self.stats_current_throughput = 0.0
         self.stats_cumulative_frames = 0
         self.stats_cumulative_bytes = 0
-        self.stats_cumulative_start_time = time.time()
+        self.stats_cumulative_start_time = 0  # Will be set on first frame
+        self.stats_avg_fps = 0.0
+        self.stats_avg_throughput = 0.0
         self.stats_socket_connected = False
+        
+        # Frame reception timing
+        self.frame_reception_start_time = None
 
         # Initialize components
         self.client: Optional[BaseSocketClient] = None
@@ -484,6 +489,14 @@ class WifiCamHostGUI(QMainWindow):
     def _on_frame_received(self, frame_bytes: bytes) -> None:
         """Handle received frame from any source (BLE, TCP, UDP)."""
         try:
+            # Calculate and print frame reception time
+            if self.frame_reception_start_time is not None:
+                reception_time = (time.time() - self.frame_reception_start_time) * 1000  # Convert to ms
+                print(f"Frame reception time: {reception_time:.2f} ms ({len(frame_bytes)} bytes)")
+            
+            # Reset timer for next frame
+            self.frame_reception_start_time = time.time()
+            
             # Update statistics
             self._update_stats(len(frame_bytes))
             
@@ -502,6 +515,10 @@ class WifiCamHostGUI(QMainWindow):
         """Update FPS and throughput statistics."""
         current_time = time.time()
         
+        # Set cumulative start time on first frame
+        if self.stats_cumulative_start_time == 0:
+            self.stats_cumulative_start_time = current_time
+        
         # Update counters
         self.stats_frame_count += 1
         self.stats_total_bytes += frame_size
@@ -510,13 +527,19 @@ class WifiCamHostGUI(QMainWindow):
         self.stats_cumulative_frames += 1
         self.stats_cumulative_bytes += frame_size
         
-        # Calculate instantaneous values every second
+        # Calculate instantaneous values every 500ms
         elapsed = current_time - self.stats_last_time
-        if elapsed >= 1.0:
+        if elapsed >= 0.5:
             self.stats_current_fps = self.stats_last_second_frames / elapsed
             self.stats_current_throughput = (self.stats_last_second_bytes * 8) / (elapsed * 1000)  # kbps
             
-            # Reset counters for next second
+            # Calculate averages from cumulative totals and elapsed time since start
+            elapsed_since_start = current_time - self.stats_cumulative_start_time
+            if elapsed_since_start > 0:
+                self.stats_avg_fps = self.stats_cumulative_frames / elapsed_since_start
+                self.stats_avg_throughput = (self.stats_cumulative_bytes * 8) / (elapsed_since_start * 1000)  # kbps
+            
+            # Reset counters for next interval
             self.stats_last_second_frames = 0
             self.stats_last_second_bytes = 0
             self.stats_last_time = current_time
@@ -527,11 +550,6 @@ class WifiCamHostGUI(QMainWindow):
         pm_with_overlay = QPixmap(pixmap)
         painter = QPainter(pm_with_overlay)
         
-        # Calculate cumulative averages
-        cumulative_elapsed = time.time() - self.stats_cumulative_start_time
-        avg_fps = self.stats_cumulative_frames / cumulative_elapsed if cumulative_elapsed > 0 else 0.0
-        avg_throughput = (self.stats_cumulative_bytes * 8) / (cumulative_elapsed * 1000) if cumulative_elapsed > 0 else 0.0  # kbps
-        
         # Set text color based on connection status
         text_color = QColor(0, 255, 0) if self.stats_socket_connected else QColor(255, 0, 0)  # Green if connected, red if disconnected
         
@@ -540,14 +558,14 @@ class WifiCamHostGUI(QMainWindow):
         painter.setFont(font)
         painter.setPen(text_color)
         
-        # Draw statistics text
+        # Draw statistics text using cached values
         x, y = 5, 10
         line_height = 12
         
         painter.drawText(x, y, f"FPS: {self.stats_current_fps:.1f}")
-        painter.drawText(x, y + line_height, f"Avg FPS: {avg_fps:.1f}")
+        painter.drawText(x, y + line_height, f"Avg FPS: {self.stats_avg_fps:.1f}")
         painter.drawText(x, y + 2*line_height, f"Throughput: {self.stats_current_throughput:.1f} kbps")
-        painter.drawText(x, y + 3*line_height, f"Avg Throughput: {avg_throughput:.1f} kbps")
+        painter.drawText(x, y + 3*line_height, f"Avg Throughput: {self.stats_avg_throughput:.1f} kbps")
         
         painter.end()
         return pm_with_overlay
@@ -691,7 +709,8 @@ class WifiCamHostGUI(QMainWindow):
         self.stats_socket_connected = True
         self.stats_cumulative_frames = 0
         self.stats_cumulative_bytes = 0
-        self.stats_cumulative_start_time = time.time()
+        self.stats_cumulative_start_time = 0  # Will be set on first frame
+        self.frame_reception_start_time = time.time()  # Reset frame timing
         
         if self.wifi_protocol == 'TCP':
             self._log(f"[Wi-Fi][TCP Server] Listening on {self.listen_address}:{self.server_port}, waiting for nRF...")

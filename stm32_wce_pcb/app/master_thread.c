@@ -42,8 +42,6 @@ static uint32_t cycle_num = 0;
 
 static void Camera_Init_Sequence(void)
 {
-    HAL_TIM_Base_Start(&htim2);
-
     ov5640_hw_init();
     while (ov5640_init())
     {
@@ -72,6 +70,8 @@ void MasterThread(void *argument)
     uint32_t flags, set_flags, expected_flags = 0;
     uint32_t cycle_start, cycle_time = 0;
 
+    HAL_TIM_Base_Start(&htim2);
+
     if (master_event_flags == NULL) {
         uprintf("%s:%d, Master event flags not initialized!\r\n", __FILE__, __LINE__);
         return;
@@ -80,7 +80,7 @@ void MasterThread(void *argument)
 #ifndef STATIC_IMAGE
     Camera_Init_Sequence();
 #else
-    delay_ms(10000);  /* Simulate camera init time */
+    osDelay(8000);  /* Simulate additional delay before first capture */
     /* For static image testing, copy a test image into the capture buffer */
     memcpy((void*)jpeg_buffer[0], g_Img1, IMG1_SIZE);
     memcpy((void*)jpeg_buffer[1], g_Img2, IMG2_SIZE);
@@ -136,16 +136,19 @@ void MasterThread(void *argument)
             osEventFlagsSet(master_event_flags, EVT_JPEG_START);
         }
         if (set_flags & EVT_TX_START) {
-            osDelay(5);
             osEventFlagsSet(master_event_flags, EVT_TX_START);
         }
-        flags = osEventFlagsWait(master_event_flags, expected_flags, osFlagsWaitAll, PIPELINE_CYCLE_MS);
+        if (set_flags != 0) {
+            flags = osEventFlagsWait(master_event_flags, expected_flags, osFlagsWaitAll, PIPELINE_CYCLE_MS);
+        }
         cycle_time = HAL_GetTick() - cycle_start;
 
+#ifndef STATIC_IMAGE
         /* Store JPEG size */
         if (cycle_num > 0 && (flags & EVT_JPEG_DONE)) {
             jpeg_sizes[jpeg_out] = current_jpeg_size;
         }
+#endif
         
         /* Log cycle completion */
         if (flags & osFlagsError) {
