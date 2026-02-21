@@ -72,6 +72,10 @@ void ControlFlowCoordinator(void *argument)
     /* Initialize external message handler */
     external_msg_handler_init();
 
+    /* Auto-start CFC - activate external message handler immediately */
+    uprintf("%s:%d, CFC: Auto-starting - activating external message handler\r\n", __FILE__, __LINE__);
+    external_msg_handler_set_started(true);
+
     while (1) {
         MSG_T msg;
 

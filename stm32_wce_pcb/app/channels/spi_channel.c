@@ -136,11 +136,11 @@ static void handle_exec_cmd(MSG_T *msg)
                 extern osMessageQueueId_t external_rx_queue;
                 MSG_T ctrl_msg;
                 
-                // uprintf("%s:%d, SPI: RECV_QUEUE triggered by GPIO interrupt\r\n", __FILE__, __LINE__);
+                uprintf("%s:%d, SPI: RECV_QUEUE triggered by GPIO interrupt\r\n", __FILE__, __LINE__);
                 
                 if (HAL_SPI_Receive(&hspi2, (uint8_t*)&ctrl_msg, sizeof(MSG_T), HAL_MAX_DELAY) == HAL_OK)
                 {
-                    // uprintf("%s:%d, SPI: Control RX successful, msg_id=0x%08X\r\n", __FILE__, __LINE__, ctrl_msg.msg_id);
+                    uprintf("%s:%d, SPI: Control RX successful, msg_id=0x%08X\r\n", __FILE__, __LINE__, ctrl_msg.msg_id);
                     ctrl_msg.origin = ORIGIN_EXTERNAL;
                     print_msg(&ctrl_msg);
                     

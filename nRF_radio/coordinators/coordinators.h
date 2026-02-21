@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define nRF_STATIC_IMAGE
+// #define nRF_STATIC_IMAGE
 
 /**
  * Control Flow Coordinator

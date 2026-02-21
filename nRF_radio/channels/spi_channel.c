@@ -23,7 +23,7 @@
 /* External buffer synchronizer queue */
 extern struct k_msgq buffer_synchronizer;
 
-LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_DBG);
 
 /* GPIO Configuration - TX Ready signal */
 #define TX_READY_GPIO_NODE DT_NODELABEL(tx_ready_signal)
@@ -158,7 +158,7 @@ static int spi_send(const uint8_t *data, uint32_t len) {
     
     /* Generate single falling-edge pulse for STM32 (pin is HIGH by default) */
     gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* HIGH->LOW: triggers STM32 falling-edge interrupt */
-    k_sleep(K_MSEC(4));  /* Hold LOW for 4 ms to ensure STM32 detects it */
+    k_sleep(K_MSEC(1000));  /* Hold LOW for 4 ms to ensure STM32 detects it */
     int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
     gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Return to HIGH (idle state) immediately */
     
@@ -258,6 +258,7 @@ static void handle_exec(MSG_T *msg) {
                 
                 /* Dequeue message to send */
                 if (k_msgq_get(&external_tx_queue, &tx_msg, K_NO_WAIT) == 0) {
+                    LOG_DBG("SPI: SEND_QUEUE dequeued message id=0x%08X", tx_msg.msg_id);
                     int rc = spi_send((uint8_t*)&tx_msg, sizeof(MSG_T));
                     msg->ack = (rc == 0) ? 1 : -1;
                     LOG_DBG("SPI: SEND_QUEUE completed, ack=%d", msg->ack);

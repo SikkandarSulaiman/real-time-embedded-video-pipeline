@@ -129,9 +129,6 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-
-  HAL_TIM_Base_Start(&htim2);      // Start the timer for us delay
-
   while (1)
   {
     /* USER CODE END WHILE */
