@@ -6,6 +6,12 @@
 #include "utils.h"
 #include <string.h>
 
+#define STATIC_IMAGE
+
+#ifdef STATIC_IMAGE
+#include "DARELAB_YUV422.h"
+#endif
+
 extern TIM_HandleTypeDef htim2;
 
 osEventFlagsId_t master_event_flags = NULL;
@@ -71,7 +77,17 @@ void MasterThread(void *argument)
         return;
     }
 
+#ifndef STATIC_IMAGE
     Camera_Init_Sequence();
+#else
+    delay_ms(10000);  /* Simulate camera init time */
+    /* For static image testing, copy a test image into the capture buffer */
+    memcpy((void*)jpeg_buffer[0], g_Img1, IMG1_SIZE);
+    memcpy((void*)jpeg_buffer[1], g_Img2, IMG2_SIZE);
+    jpeg_sizes[0] = IMG1_SIZE;
+    jpeg_sizes[1] = IMG2_SIZE;
+    uprintf("%s:%d, Static images loaded into jpeg buffers\r\n", __FILE__, __LINE__);
+#endif
     uprintf("%s:%d, Pipeline started: 3 buffers, %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
     osEventFlagsClear(master_event_flags, 0xFFFFFFFF);
     
@@ -84,15 +100,20 @@ void MasterThread(void *argument)
         uint8_t jpeg_in = (cycle_num + FRAME_BUFFER_COUNT - 1) % FRAME_BUFFER_COUNT;
         uint8_t jpeg_out = (cycle_num + JPEG_BUFFER_COUNT - 1) % JPEG_BUFFER_COUNT;  /* Cycle 1→buf0, 2→buf1, 3→buf0 */
         uint8_t tx_buf = (cycle_num + JPEG_BUFFER_COUNT - 2) % JPEG_BUFFER_COUNT;    /* Cycle 2→buf0, 3→buf1 */
-        
+
+#ifndef STATIC_IMAGE
         /* Start workers */
         set_flags = EVT_CAPTURE_START;
         expected_flags = EVT_CAPTURE_DONE;
         current_capture_buf = framebuffer[cap_buf];
+#else
+        set_flags = 0;
+        expected_flags = 0;
+#endif
         
         /* JPEG compression pipeline */
         if (cycle_num > 0) {
-#if 1
+#ifndef STATIC_IMAGE
             set_flags |= EVT_JPEG_START;
             expected_flags |= EVT_JPEG_DONE;
 #endif
@@ -102,15 +123,15 @@ void MasterThread(void *argument)
         
         /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */
         if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
-#if 1
             set_flags |= EVT_TX_START;
             expected_flags |= EVT_TX_DONE;
-#endif
             current_tx_buf = jpeg_buffer[tx_buf];
             current_tx_size = jpeg_sizes[tx_buf];
         }
 
+#ifndef STATIC_IMAGE
         osEventFlagsSet(master_event_flags, EVT_CAPTURE_START);
+#endif
         if (set_flags & EVT_JPEG_START) {
             osEventFlagsSet(master_event_flags, EVT_JPEG_START);
         }
