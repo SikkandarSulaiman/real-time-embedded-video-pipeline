@@ -58,21 +58,15 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
     SPI_SIGNAL_PIN_HIGH();
     
-    while (offset < Size)
-    {
-        if ((Size - offset) < chunk_size)
-        {
-            chunk_size = Size - offset;
-        }
-        delay_us(10);
-        SPI_SIGNAL_PIN_LOW();
-        ret = HAL_SPI_Transmit_Wrapper(hspi, pData + offset, chunk_size, HAL_MAX_DELAY);
-        SPI_SIGNAL_PIN_HIGH();
-        offset += chunk_size;
-    }
+    delay_us(10);
+    SPI_SIGNAL_PIN_LOW();
+    ret = HAL_SPI_Transmit_Wrapper(hspi, pData, Size, HAL_MAX_DELAY);
+    SPI_SIGNAL_PIN_HIGH();
+ 
     
     return ret;
 }
+ 
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 {

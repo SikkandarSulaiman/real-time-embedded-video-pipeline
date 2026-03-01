@@ -117,4 +117,12 @@ config APP_USE_STATIC_IMAGE
 	help
 	  When enabled, the image flow coordinator will stream a fixed image
 	  compiled into the firmware (useful for bring-up when SPI wiring is not ready).
+
+config APP_SIMPLE_MAIN_PIPELINE
+	bool "Use simple SPI-to-TCP pipeline in main"
+	default n
+	help
+	  Build a temporary minimal app that runs the image forwarding pipeline
+	  in main() using a 12KB ping-pong buffer and avoids coordinator/channel
+	  worker threads.
 endmenu

@@ -58,7 +58,7 @@
     };
 };
 
-my_spi_master: &spi4 {
+my_spi_master: &spi3 {
     compatible = "nordic,nrf-spim";
     status = "okay";
     pinctrl-0 = <&spi_master_default>;

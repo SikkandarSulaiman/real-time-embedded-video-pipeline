@@ -8,10 +8,13 @@
 
 LOG_MODULE_REGISTER(wifi_manager, LOG_LEVEL_INF);
 
+#define WIFI_POST_INIT_SETTLE_MS 2500
+
 static struct net_mgmt_event_callback wifi_mgmt_cb;
 static struct net_mgmt_event_callback net_mgmt_cb;
 static struct k_sem wifi_ready_sem;
 static bool wifi_up = false;
+static int64_t wifi_init_time_ms;
 
 static void wifi_mgmt_event_handler(struct net_mgmt_event_callback *cb,
 				    uint32_t mgmt_event, struct net_if *iface)
@@ -43,6 +46,13 @@ static void net_event_handler(struct net_mgmt_event_callback *cb,
 
 int wifi_manager_request_up(void)
 {
+	int64_t elapsed_ms = k_uptime_get() - wifi_init_time_ms;
+	if (elapsed_ms < WIFI_POST_INIT_SETTLE_MS) {
+		int32_t wait_ms = (int32_t)(WIFI_POST_INIT_SETTLE_MS - elapsed_ms);
+		LOG_INF("WiFi settling delay: %d ms", wait_ms);
+		k_sleep(K_MSEC(wait_ms));
+	}
+
 	/* Use static credentials from prj.conf */
 	struct wifi_connect_req_params cnx_params = {0};
 	cnx_params.ssid = CONFIG_WIFI_CREDENTIALS_STATIC_SSID;
@@ -50,12 +60,12 @@ int wifi_manager_request_up(void)
 	cnx_params.psk = CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD;
 	cnx_params.psk_length = strlen(CONFIG_WIFI_CREDENTIALS_STATIC_PASSWORD);
 	cnx_params.channel = WIFI_CHANNEL_ANY;
-	cnx_params.band = WIFI_FREQ_BAND_5_GHZ;  /* Request 5GHz band */
+	cnx_params.band = WIFI_FREQ_BAND_UNKNOWN;
 	cnx_params.security = WIFI_SECURITY_TYPE_PSK;
 	cnx_params.mfp = WIFI_MFP_OPTIONAL;
 	cnx_params.timeout = SYS_FOREVER_MS;
 
-	LOG_INF("Connecting to WiFi: SSID=%s (5GHz band)", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
+	LOG_INF("Connecting to WiFi: SSID=%s (auto band)", CONFIG_WIFI_CREDENTIALS_STATIC_SSID);
 
 	struct net_if *iface = net_if_get_first_wifi();
 	if (!iface) {
@@ -102,6 +112,7 @@ bool wifi_manager_is_up(void)
 int wifi_manager_init(void)
 {
 	k_sem_init(&wifi_ready_sem, 0, 1);
+	wifi_init_time_ms = k_uptime_get();
 
 	net_mgmt_init_event_callback(&wifi_mgmt_cb, wifi_mgmt_event_handler,
 				     NET_EVENT_WIFI_CONNECT_RESULT |

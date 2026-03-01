@@ -32,7 +32,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
         throughput = 0.0
         while True:
             data = client_socket.recv(3)
-            frame_size = int.from_bytes(data)
+            frame_size = int.from_bytes(data, byteorder='big')
             # frame_size = 96112
             print(f'Receiving frame size {frame_size}')
             rx_start_time = time.time()
@@ -64,18 +64,18 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
                 frames_in_fps = 0
                 bytes_in_period = 0
                 print(f"Time since start: {elapsed_since_start}, Rxd bytes: {total_bytes}, Avg FPS: {cfps:.03}, Avg Throughput: {int((cthroughput*8)/1000)} kbps")
-            # cv2.putText(image, f"FPS: {fps:.03}", (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
-            # cv2.putText(image, f"Avg FPS: {cfps:.03}", (5, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
-            # cv2.putText(image, f"Throughput: {int((throughput*8)/1000)} kbps", (5, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
-            # cv2.putText(image, f"Avg Throughput: {int((cthroughput*8)/1000)} kbps", (5, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+            cv2.putText(image, f"FPS: {fps:.03}", (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+            cv2.putText(image, f"Avg FPS: {cfps:.03}", (5, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+            cv2.putText(image, f"Throughput: {int((throughput*8)/1000)} kbps", (5, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+            cv2.putText(image, f"Avg Throughput: {int((cthroughput*8)/1000)} kbps", (5, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
 
             frame_count += 1
-            # try:
-            #     cv2.imshow('Live Stream', image)
-            # except cv2.error as e:
-            #     print(f"Error displaying image: {e}")
-            #     continue
-            # key = cv2.waitKey(1)
-            # if key == 27:
-            #     cv2.destroyAllWindows()
-            #     exit()
+            try:
+                cv2.imshow('Live Stream', image)
+            except cv2.error as e:
+                print(f"Error displaying image: {e}")
+                continue
+            key = cv2.waitKey(1)
+            if key == 27:
+                cv2.destroyAllWindows()
+                exit()
