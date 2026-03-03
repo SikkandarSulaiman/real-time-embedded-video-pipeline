@@ -8,6 +8,9 @@
 /* External queue reference */
 extern osMessageQueueId_t spi_channel_queue;
 
+/* CFC initialization status - gates ISR to prevent false triggers during nRF init */
+static volatile bool cfc_initialized = false;
+
 /**
  * GPIO EXTI Callback for control frame ready interrupt
  * Called when Radio signals it has data ready (PD13 falling edge)
@@ -15,6 +18,12 @@ extern osMessageQueueId_t spi_channel_queue;
 void ctrl_frame_rx_available_isr(void)
 {
     static uint32_t isr_count = 0;
+    
+    /* Gate ISR until CFC is initialized and ready to handle messages */
+    if (!cfc_initialized) {
+        return;
+    }
+    
     isr_count++;
     
     if (spi_channel_queue == NULL) {
@@ -49,5 +58,8 @@ void gpio_ctrl_frame_handler_init(void)
      * PD11 will be configured dynamically by SPI channel when needed
      */
     
-    uprintf("%s:%d, GPIO: Control frame handler initialized (PD13 interrupt)\r\n", __FILE__, __LINE__);
+    /* Enable ISR processing now that CFC and external message handler are ready */
+    cfc_initialized = true;
+    
+    uprintf("%s:%d, GPIO: Control frame handler initialized (ISR enabled)\r\n", __FILE__, __LINE__);
 }

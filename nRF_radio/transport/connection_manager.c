@@ -2,27 +2,22 @@
 #include <zephyr/logging/log.h>
 #include "connection_manager.h"
 #include "wifi_manager.h"
+#include "channel_api.h"
 
 LOG_MODULE_REGISTER(connection_manager, LOG_LEVEL_INF);
 
-static void connection_manager_thread(void *, void *, void *)
-{
-	int ret;
+static atomic_t cm_wifi_up = ATOMIC_INIT(0);
+static atomic_t cm_tcp_connected = ATOMIC_INIT(0);
 
-	/* WiFi bring-up with infinite retry */
-	wifi_manager_init();
-	while (!wifi_manager_is_up()) {
-		ret = wifi_manager_request_up();
-		if (ret && ret != -EALREADY) {
-			LOG_ERR("WiFi connect failed (%d), retrying...", ret);
-		}
-		k_sleep(K_SECONDS(2));
-	}
-	LOG_INF("WiFi up");
+void connection_manager_refresh_state(void)
+{
+	atomic_set(&cm_wifi_up, wifi_manager_is_up() ? 1 : 0);
+	atomic_set(&cm_tcp_connected, tcp_channel_is_connected() ? 1 : 0);
 }
 
 int connection_manager_init(void)
 {
+	connection_manager_refresh_state();
 	return 0;
 }
 
@@ -34,6 +29,18 @@ int connection_manager_request_wifi(bool enable)
 	return wifi_manager_request_down();
 }
 
-K_THREAD_DEFINE(connection_manager_thread_id, 4096, connection_manager_thread,
-		NULL, NULL, NULL,
-		K_PRIO_PREEMPT(K_LOWEST_APPLICATION_THREAD_PRIO), 0, 0);
+bool connection_manager_control_link_ready(void)
+{
+	return (atomic_get(&cm_wifi_up) != 0) &&
+	       (atomic_get(&cm_tcp_connected) != 0);
+}
+
+bool connection_manager_tcp_connected(void)
+{
+	return atomic_get(&cm_tcp_connected) != 0;
+}
+
+bool connection_manager_wifi_up(void)
+{
+	return atomic_get(&cm_wifi_up) != 0;
+}

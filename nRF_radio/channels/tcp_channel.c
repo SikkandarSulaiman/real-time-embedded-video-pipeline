@@ -26,6 +26,7 @@ LOG_MODULE_REGISTER(tcp_channel, LOG_LEVEL_DBG);
 /* Thread configuration */
 #define TCP_THREAD_STACK_SIZE 3072
 #define TCP_THREAD_PRIORITY 8
+#define TCP_RECONNECT_INTERVAL_MS 1500
 
 /* Message queue */
 #define QUEUE_SIZE 64
@@ -54,6 +55,7 @@ static tcp_channel_state_t tcp_state = {
     .connected = false,
     .auto_reconnect = true,
 };
+static bool tcp_open_requested = false;
 
 /* Thread control */
 static struct k_thread tcp_thread_data;
@@ -74,7 +76,8 @@ static int tcp_connect_internal(void) {
     
     tcp_state.socket_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (tcp_state.socket_fd < 0) {
-        LOG_ERR("TCP: Failed to create socket: %d", errno);
+        int err = errno;
+        LOG_ERR("TCP: Failed to create socket: %d (%s)", err, strerror(err));
         return -1;
     }
     
@@ -92,7 +95,8 @@ static int tcp_connect_internal(void) {
     LOG_INF("TCP: Connecting to %s:%u...", tcp_state.server_ip, tcp_state.server_port);
     
     if (connect(tcp_state.socket_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-        LOG_ERR("TCP: Failed to connect to server: %d", errno);
+        int err = errno;
+        LOG_ERR("TCP: Failed to connect to server: %d (%s)", err, strerror(err));
         close(tcp_state.socket_fd);
         tcp_state.socket_fd = -1;
         return -1;
@@ -127,7 +131,8 @@ static int tcp_send(const uint8_t *data, uint32_t len) {
     while (total_sent < len) {
         ssize_t sent = send(tcp_state.socket_fd, data + total_sent, len - total_sent, 0);
         if (sent <= 0) {
-            LOG_ERR("TCP: Failed to send data: %d", errno);
+            int err = errno;
+            LOG_ERR("TCP: Failed to send data: %d (%s)", err, strerror(err));
             tcp_state.connected = false;
             close(tcp_state.socket_fd);
             tcp_state.socket_fd = -1;
@@ -148,11 +153,25 @@ static void handle_exec(MSG_T *msg) {
     switch (msg->param) {
         case PARAM_EXEC_OPEN:
             LOG_DBG("TCP: OPEN command");
-            msg->ack = (tcp_connect_internal() == 0) ? 1 : -1;
+            tcp_open_requested = true;
+            if (tcp_state.connected) {
+                msg->ack = 1;
+                break;
+            }
+
+            while (tcp_running && tcp_open_requested && !tcp_state.connected) {
+                if (tcp_connect_internal() == 0) {
+                    break;
+                }
+                k_sleep(K_MSEC(TCP_RECONNECT_INTERVAL_MS));
+            }
+
+            msg->ack = tcp_state.connected ? 1 : -1;
             break;
             
         case PARAM_EXEC_CLOSE:
             LOG_DBG("TCP: CLOSE command");
+            tcp_open_requested = false;
             if (tcp_state.socket_fd >= 0) {
                 close(tcp_state.socket_fd);
                 tcp_state.socket_fd = -1;
@@ -252,7 +271,6 @@ static void tcp_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
         /* Wait for messages (500ms timeout) */
         int ret = k_msgq_get(&tcp_channel_queue, &msg, K_MSEC(500));
         if (ret != 0) {
-            /* Timeout, continue */
             continue;
         }
         
@@ -337,6 +355,7 @@ bool tcp_channel_is_connected(void) {
  * Set TCP enabled/disabled
  */
 int tcp_channel_set_enabled(bool enable) {
+    tcp_open_requested = enable;
     if (!enable && tcp_state.socket_fd >= 0) {
         close(tcp_state.socket_fd);
         tcp_state.socket_fd = -1;

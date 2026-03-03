@@ -10,9 +10,9 @@
  */
 
 /* GPIO Pin Configuration - nRF7002 DK mapping to STM32 WCEPCB */
-#define SPI_CTRL_FRAME_RX_READY_PIN     30  /* P0.30 - Input from STM32 PB14 */
-#define SPI_IMAGE_FRAME_RX_READY_PIN    28  /* P0.28 - Input from STM32 PD12 */
-#define SPI_TX_READY_SIGNAL_PIN         23  /* P0.23 - Output to STM32 PD13 */
+#define SPI_CTRL_FRAME_RX_READY_PIN     30  /* P0.30 - Input from STM32 PA5 (RF_SDN) */
+#define SPI_IMAGE_FRAME_RX_READY_PIN    28  /* P0.28 - Input from STM32 PD12 (RF_RST) */
+#define SPI_TX_READY_SIGNAL_PIN         23  /* P0.23 - Output to STM32 PD13 (nIRQ) */
 #define SPI_SIGNAL_LOW                  0
 #define SPI_SIGNAL_HIGH                 1
 

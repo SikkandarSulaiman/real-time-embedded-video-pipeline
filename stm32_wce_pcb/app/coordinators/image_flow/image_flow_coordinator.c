@@ -146,16 +146,18 @@ void ImageFlowCoordinator(void *argument)
     MSG_T msg;
     uint32_t flags;
 
-    ifc_event_flags = osEventFlagsNew(NULL);
-    Camera_Init_Sequence();
-    uprintf("%s:%d, IFC thread started - waiting for CMD_START\r\n", __FILE__, __LINE__);
+    uprintf("%s:%d, IFC: Thread created - waiting for INIT\r\n", __FILE__, __LINE__);
     
     while (1) {
         /* Wait for completion messages from worker threads */
         if (osMessageQueueGet(ifc_msg_queue, &msg, NULL, osWaitForever) == osOK) {
             switch (msg.cmd) {
                 case CMD_INIT:
-                    uprintf("%s:%d, IFC: INIT\r\n", __FILE__, __LINE__);
+                    uprintf("%s:%d, IFC: INIT - Initializing camera\r\n", __FILE__, __LINE__);
+                    ifc_event_flags = osEventFlagsNew(NULL);
+                    Camera_Init_Sequence();
+                    uprintf("%s:%d, IFC: INIT complete\r\n", __FILE__, __LINE__);
+                    msg.ack = 1;
                 break;
 
                 case CMD_START:

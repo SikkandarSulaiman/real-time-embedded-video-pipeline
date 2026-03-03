@@ -212,9 +212,7 @@ static void handle_exec_cmd(MSG_T *msg)
 
 void SpiChannelThread(void *argument)
 {
-    uprintf("%s:%d, SPI Channel Thread Started\r\n", __FILE__, __LINE__);
-
-    g_spi_tx_event_flags = osEventFlagsNew(NULL);
+    uprintf("%s:%d, SPI: Thread created - waiting for INIT\r\n", __FILE__, __LINE__);
 
     while (1) {
         MSG_T msg;
@@ -231,7 +229,9 @@ void SpiChannelThread(void *argument)
         switch (msg.cmd) {
             case CMD_INIT:
                 /* Initialize SPI channel */
-                uprintf("%s:%d, SPI: INIT\r\n", __FILE__, __LINE__);
+                uprintf("%s:%d, SPI: INIT - Creating event flags\r\n", __FILE__, __LINE__);
+                g_spi_tx_event_flags = osEventFlagsNew(NULL);
+                uprintf("%s:%d, SPI: INIT complete\r\n", __FILE__, __LINE__);
                 msg.ack = 1;
                 break;
 

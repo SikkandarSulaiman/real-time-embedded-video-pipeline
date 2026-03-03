@@ -43,7 +43,7 @@ static void send_command(struct k_msgq *queue, uint8_t dest_task, uint8_t cmd, u
 	msg.param = param;
 	msg.priority = PRIO_NORMAL;
 	msg.ack = 0;
-	
+
 	k_msgq_put(queue, &msg, K_NO_WAIT);
 }
 
@@ -74,7 +74,7 @@ int main(void)
 	wifi_manager_init();
 	LOG_INF("WiFi manager initialized");
 
-		/* Bring up WiFi for TCP connectivity */
+	/* Bring up WiFi for TCP connectivity */
 	LOG_INF("Bringing up WiFi...");
 	while (!wifi_manager_is_up()) {
 		if (wifi_manager_request_up() < 0) {
@@ -84,21 +84,22 @@ int main(void)
 		k_sleep(K_MSEC(200));
 		wait_for_wifi_up(K_FOREVER);
 	}
-	
+
 	LOG_INF("WiFi connected successfully");
-	
+
 	/* Allow network stack to stabilize after WiFi connection */
 	LOG_INF("Waiting for network stack to stabilize...");
-	k_sleep(K_SECONDS(14));	
+	k_sleep(K_SECONDS(4));
+
 	/* Stage 1: Initialize channels - threads start immediately */
 	extern int spi_channel_init(void);
 	extern int tcp_channel_init(void);
-	
+
 	if (spi_channel_init() != 0) {
 		LOG_ERR("Failed to initialize SPI channel");
 		return -1;
 	}
-	
+
 	if (tcp_channel_init() != 0) {
 		LOG_ERR("Failed to initialize TCP channel");
 		return -1;
@@ -107,10 +108,10 @@ int main(void)
 	/* Initialize coordinators - threads start immediately */
 	control_flow_coordinator_init();
 	LOG_INF("Control flow coordinator initialized");
-	
+
 	image_flow_coordinator_init();
 	LOG_INF("Image flow coordinator initialized");
-	
+
 	LOG_INF("Stage 1 complete: All threads running and listening");
 
 	/* Stage 2: Send OPEN commands to channels */
@@ -134,12 +135,12 @@ int main(void)
 #else
 		if (k_msgq_get(&main_task_queue, &msg, K_MSEC(500)) != 0) {
 #endif
-			/* Timeout - check timer and continue */
+			/* Timeout - periodic checks */
 			goto check_timer;
 		}
 
 		LOG_INF("Main received: src=0x%02X dest=0x%02X cmd=0x%02X param=0x%02X ack=%d",
-		        msg.src_task, msg.dest_task, msg.cmd, msg.param, msg.ack);
+			msg.src_task, msg.dest_task, msg.cmd, msg.param, msg.ack);
 
 		if (msg.ack == 0) {
 			LOG_WRN("Main: ignoring message with ack=0");
@@ -175,7 +176,7 @@ int main(void)
 			}
 		}
 
-		/* Stage 2→3: Channels opened → Start coordinators */
+check_timer:
 		if (!coordinators_started && !channels_opened && spi_open_ack && tcp_open_ack) {
 			channels_opened = true;
 			LOG_INF("Stage 2 complete: Channels opened successfully");
@@ -184,28 +185,27 @@ int main(void)
 			coordinators_started = true;
 		}
 
-check_timer:
 		/* System operational when all stages complete */
 		if (!system_operational && coordinators_started && cfc_start_ack && ifc_start_ack) {
 			system_operational = true;
 			LOG_INF("Stage 3 complete: Coordinators started successfully");
 			LOG_INF("------ALL SYSTEMS OPERATIONAL!------");
-			
+
 #ifdef nRF_STATIC_IMAGE
 			/* Start timer for static image benchmark mode */
 			LOG_INF("Starting nRF_STATIC_IMAGE timer (25ms period)");
 #endif
 		}
-		
+
 #ifdef nRF_STATIC_IMAGE
-		/* Static image benchmark: send IMAGE_READY every 25ms */
+		/* Static image benchmark: send IMAGE_READY every 15ms */
 		if (system_operational) {
 			static uint64_t last_image_time = 0;
 			uint64_t now = k_uptime_get();
-			
+
 			if (now - last_image_time >= 15) {
 				last_image_time = now;
-				
+
 				/* Send IMAGE_READY to IFC */
 				MSG_T ready_msg = {0};
 				ready_msg.src_task = TASK_MAIN;

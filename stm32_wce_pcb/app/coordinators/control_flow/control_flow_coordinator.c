@@ -64,17 +64,7 @@ static void handle_exec_cmd(MSG_T *msg)
 
 void ControlFlowCoordinator(void *argument)
 {
-    uprintf("%s:%d, CFC Thread Started\r\n", __FILE__, __LINE__);
-
-    /* Initialize GPIO handler for control frame interrupts */
-    gpio_ctrl_frame_handler_init();
-
-    /* Initialize external message handler */
-    external_msg_handler_init();
-
-    /* Auto-start CFC - activate external message handler immediately */
-    uprintf("%s:%d, CFC: Auto-starting - activating external message handler\r\n", __FILE__, __LINE__);
-    external_msg_handler_set_started(true);
+    uprintf("%s:%d, CFC Thread created\r\n", __FILE__, __LINE__);
 
     while (1) {
         MSG_T msg;
@@ -84,6 +74,8 @@ void ControlFlowCoordinator(void *argument)
             /* Process message based on command */
             switch (msg.cmd) {
                 case CMD_INIT:
+                    gpio_ctrl_frame_handler_init();
+                    external_msg_handler_init();
                     uprintf("%s:%d, CFC: INIT\r\n", __FILE__, __LINE__);
                     msg.ack = 1;
                     break;

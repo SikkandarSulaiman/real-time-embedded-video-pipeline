@@ -18,6 +18,7 @@ LOG_MODULE_REGISTER(control_flow_coord, LOG_LEVEL_DBG);
 /* Thread stack size */
 #define CFC_THREAD_STACK_SIZE 2560
 #define CFC_THREAD_PRIORITY 5
+#define CFC_PERIODIC_TICK_MS 100
 
 /* Message queues */
 #define QUEUE_SIZE 32
@@ -37,7 +38,17 @@ extern struct k_msgq spi_channel_queue;
 static struct k_thread cfc_thread_data;
 static K_THREAD_STACK_DEFINE(cfc_thread_stack, CFC_THREAD_STACK_SIZE);
 static bool cfc_running = false;
+static bool cfc_external_gate_open = false;
+static struct k_timer cfc_periodic_timer;
 
+static void cfc_periodic_timer_handler(struct k_timer *timer_id)
+{
+    ARG_UNUSED(timer_id);
+
+    if (cfc_external_gate_open) {
+        external_msg_handler_periodic_task();
+    }
+}
 
 
 /**
@@ -81,6 +92,12 @@ static void handle_exec(MSG_T *msg) {
             /* FRAME_PASS completion acknowledgment from IFC */
             LOG_DBG("CFC: FRAME_PASS ack received from IFC (ack=%d)", msg->ack);
             break;
+
+        case PARAM_EXEC_STREAM_ON:
+            /* STREAM_ON acknowledgment from WCEPCB via SPI */
+            LOG_DBG("CFC: generating STREAM_ON to WCEPCB");
+            cfc_external_gate_open = true;
+            break;
             
         default:
             LOG_WRN("CFC: unhandled exec param 0x%02X", msg->param);
@@ -107,13 +124,9 @@ static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) 
     LOG_INF("CFC: Thread ready, waiting for messages...");
     
     while (cfc_running) {
-        /* Wait for message with timeout (100ms for periodic task) */
-        int ret = k_msgq_get(&control_flow_task_queue, &msg, K_MSEC(100));
-        
+        /* Periodic work is timer-driven; queue wait can block indefinitely. */
+        int ret = k_msgq_get(&control_flow_task_queue, &msg, K_FOREVER);
         if (ret != 0) {
-            /* Timeout - no message received */
-            /* Call periodic task for PING/UPTIME cycle */
-            external_msg_handler_periodic_task();
             continue;
         }
         
@@ -126,11 +139,13 @@ static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) 
                 
             case CMD_START:
                 LOG_INF("CFC: START - Beginning PING handshake with WCEPCB...");
+                k_timer_start(&cfc_periodic_timer, K_MSEC(CFC_PERIODIC_TICK_MS), K_MSEC(CFC_PERIODIC_TICK_MS));
                 msg.ack = 1;
                 break;
                 
             case CMD_STOP:
                 LOG_INF("CFC: STOP");
+                k_timer_stop(&cfc_periodic_timer);
                 cfc_running = false;  /* Exit thread loop */
                 msg.ack = 1;
                 break;
@@ -160,6 +175,8 @@ static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) 
  */
 int control_flow_coordinator_init(void) {
     cfc_running = true;
+    cfc_external_gate_open = false;
+    k_timer_init(&cfc_periodic_timer, cfc_periodic_timer_handler, NULL);
     
     /* Create thread */
     k_thread_create(&cfc_thread_data, cfc_thread_stack,
