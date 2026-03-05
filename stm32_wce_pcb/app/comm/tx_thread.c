@@ -2,6 +2,7 @@
 #include "serial_log.h"
 #include "cam_hal.h"
 #include "utils.h"
+#include <stdint.h>
 
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE 1
@@ -12,6 +13,26 @@ extern volatile uint32_t current_tx_size;
 extern SPI_HandleTypeDef hspi2;
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;
+
+static void spi_tx_dma_cache_sync(const void *addr, uint32_t size)
+{
+#if defined(__DCACHE_PRESENT) && (__DCACHE_PRESENT == 1U)
+    if ((addr == NULL) || (size == 0U)) {
+        return;
+    }
+
+    const uintptr_t cache_line = 32U;
+    uintptr_t start = ((uintptr_t)addr) & ~(cache_line - 1U);
+    uintptr_t end = (((uintptr_t)addr + (uintptr_t)size) + (cache_line - 1U)) & ~(cache_line - 1U);
+
+    SCB_CleanDCache_by_Addr((uint32_t *)start, (int32_t)(end - start));
+    __DSB();
+    __ISB();
+#else
+    (void)addr;
+    (void)size;
+#endif
+}
 
 static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)
 {
@@ -62,7 +83,6 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     SPI_SIGNAL_PIN_LOW();
     ret = HAL_SPI_Transmit_Wrapper(hspi, pData, Size, HAL_MAX_DELAY);
     SPI_SIGNAL_PIN_HIGH();
- 
     
     return ret;
 }
@@ -91,9 +111,9 @@ void TxThread(void *argument)
         uint32_t tx_size_local = current_tx_size;
 
         if (tx_buf_local != NULL && tx_size_local > 0) {
-            /* Caches DISABLED - use memory barriers to ensure MDMA writes visible to DMA */
-            __DSB();  // Ensure all previous memory writes complete
-            __DMB();  // Ensure memory access ordering
+            spi_tx_dma_cache_sync(tx_buf_local, tx_size_local);
+            __DSB();
+            __DMB();
             
 #if 1
             if (tx_spi_wrapper(&hspi2, tx_buf_local, tx_size_local) == HAL_OK) {

@@ -23,9 +23,10 @@
 #include "wifi_manager.h"
 
 LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
+#define TCP_TX_EN
 
 #define FRAME_SIZE_BYTES 3U
-#define PIPE_BUF_SIZE (12U * 1024U)
+#define PIPE_BUF_SIZE (24U * 1024U)
 #define PIPE_BUF_COUNT 2U
 #define MAX_IMAGE_SIZE (PIPE_BUF_SIZE - FRAME_SIZE_BYTES)
 
@@ -58,7 +59,6 @@ static struct app_spi_master hspim = {
 };
 
 static __nocache uint8_t pipe_buf[PIPE_BUF_COUNT][PIPE_BUF_SIZE];
-static uint8_t spi_tx_dummy[PIPE_BUF_SIZE];
 
 static inline void wait_for_slave_ready(struct app_spi_master *spi)
 {
@@ -94,15 +94,11 @@ static int spi_read_blocking(struct app_spi_master *spi, uint8_t *rx_buf, uint32
 		return -EINVAL;
 	}
 
-	struct spi_buf tx_spi_buf = {.buf = spi_tx_dummy, .len = len};
-	struct spi_buf_set tx_spi_buf_set = {.buffers = &tx_spi_buf, .count = 1U};
 	struct spi_buf rx_spi_buf = {.buf = rx_buf, .len = len};
 	struct spi_buf_set rx_spi_buf_set = {.buffers = &rx_spi_buf, .count = 1U};
 
 	wait_for_slave_ready(spi);
-	barrier_dmem_fence_full();
-	int ret = spi_transceive(spi->spi_dev, &spi->spi_cfg, &tx_spi_buf_set, &rx_spi_buf_set);
-	barrier_dmem_fence_full();
+	int ret = spi_read(spi->spi_dev, &spi->spi_cfg, &rx_spi_buf_set);
 	return ret;
 }
 
@@ -124,8 +120,8 @@ static int tcp_connect_blocking(void)
 		return -errno;
 	}
 
-	int nodelay = 1;
-	(void)setsockopt(sock_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+	// int nodelay = 1;
+	// (void)setsockopt(sock_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
 	if (connect(sock_fd, (struct sockaddr *)&server, sizeof(server)) < 0) {
 		int err = errno;
@@ -164,7 +160,6 @@ static int spi_recv_full_frame(uint8_t *frame_buf, uint16_t *frame_len_out)
 		LOG_ERR("SPI frame header read failed: %d", ret);
 		return ret;
 	}
-	barrier_dmem_fence_full();
 
 	uint32_t image_size = ((uint32_t)frame_buf[0] << 16) |
 			      ((uint32_t)frame_buf[1] << 8) |
@@ -174,13 +169,13 @@ static int spi_recv_full_frame(uint8_t *frame_buf, uint16_t *frame_len_out)
 		LOG_WRN("Invalid image size from SPI: %u", image_size);
 		return -EINVAL;
 	}
+	LOG_INF("Read header: %u", image_size);
 
 	ret = spi_read_blocking(&hspim, frame_buf + FRAME_SIZE_BYTES, image_size);
 	if (ret < 0) {
 		LOG_ERR("SPI frame payload read failed: %d", ret);
 		return ret;
 	}
-	barrier_dmem_fence_full();
 
 	uint8_t *image_buf = frame_buf + FRAME_SIZE_BYTES;
 	LOG_HEXDUMP_INF(image_buf, 10, "");
@@ -199,6 +194,7 @@ int main(void)
 	LOG_INF("Starting %s (simple SPI->TCP pipeline)", CONFIG_BOARD);
 	k_sleep(K_SECONDS(1));
 
+#ifdef TCP_TX_EN
 	(void)wifi_manager_init();
 
 	while (!wifi_manager_is_up()) {
@@ -213,6 +209,7 @@ int main(void)
 			LOG_WRN("Waiting for WiFi IP timed out, retrying...");
 		}
 	}
+#endif
 
 	int ret = spi_master_init(&hspim);
 	if (ret < 0) {
@@ -222,11 +219,10 @@ int main(void)
 
 	int sock_fd = -1;
 	uint32_t frame_count = 0U;
-	uint8_t rx_idx = 0U;
-	bool has_prev = false;
-	uint16_t prev_frame_len = 0U;
+	uint16_t frame_len[PIPE_BUF_COUNT] = {0U};
 
 	for (;;) {
+#ifdef TCP_TX_EN
 		if (sock_fd < 0) {
 			sock_fd = tcp_connect_blocking();
 			if (sock_fd < 0) {
@@ -234,32 +230,31 @@ int main(void)
 				continue;
 			}
 		}
+#endif
 
-		uint8_t tx_idx = rx_idx ^ 0x1U;
-		uint16_t curr_frame_len = 0U;
+		uint8_t rx_id = (uint8_t)(frame_count & 0x1U);
+		uint8_t tx_id = rx_id ^ 0x1U;
 
-		memset(pipe_buf[rx_idx], 0, PIPE_BUF_SIZE);
-		ret = spi_recv_full_frame(pipe_buf[rx_idx], &curr_frame_len);
+		memset(pipe_buf[rx_id], 0xAA, PIPE_BUF_SIZE);
+		ret = spi_recv_full_frame(pipe_buf[rx_id], &frame_len[rx_id]);
 		if (ret < 0) {
 			k_sleep(K_MSEC(5));
 			continue;
 		}
 
-		if (has_prev) {
-			barrier_dmem_fence_full();
-			ret = send_all(sock_fd, pipe_buf[tx_idx], prev_frame_len);
+#ifdef TCP_TX_EN
+		if ((frame_count > 0U) && (frame_len[tx_id] > 0U)) {
+			ret = send_all(sock_fd, pipe_buf[tx_id], frame_len[tx_id]);
 			if (ret < 0) {
 				LOG_WRN("TCP frame send failed: %d, reconnecting", ret);
 				close(sock_fd);
 				sock_fd = -1;
 			}
 		}
+#endif
 
-		prev_frame_len = curr_frame_len;
-		has_prev = true;
-		rx_idx ^= 0x1U;
+		LOG_INF("Frame %u captured (%u bytes incl header)", frame_count + 1U, frame_len[rx_id]);
 		frame_count++;
-		LOG_INF("Frame %u captured (%u bytes incl header)", frame_count, curr_frame_len);
-		k_sleep(K_SECONDS(1));
+		k_sleep(K_MSEC(50));
 	}
 }

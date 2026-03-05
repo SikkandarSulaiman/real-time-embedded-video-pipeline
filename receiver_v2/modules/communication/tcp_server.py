@@ -57,6 +57,26 @@ class TcpServer(BaseSocketClient):
 
         self._max_frame_size = MAX_FRAME_SIZE
         self._accept_timeout = 30.0  # 30 seconds to wait for nRF connection
+        self._throughput_window_start = time.time()
+        self._throughput_window_bytes = 0
+
+    def _update_throughput(self, byte_count: int) -> None:
+        """Update 1-second throughput window and print inline."""
+        if byte_count <= 0:
+            return
+
+        self._throughput_window_bytes += byte_count
+        now = time.time()
+        elapsed = now - self._throughput_window_start
+
+        if elapsed >= 1.0:
+            kbps = (self._throughput_window_bytes * 8.0) / (elapsed * 1000.0)
+            print(
+                f"[TCP Throughput] {kbps:.2f} kbps "
+                f"({self._throughput_window_bytes} bytes/{elapsed:.2f}s)"
+            )
+            self._throughput_window_start = now
+            self._throughput_window_bytes = 0
 
     def _bind_and_listen(self) -> bool:
         """
@@ -98,6 +118,8 @@ class TcpServer(BaseSocketClient):
             print(f"[TCP Server] Waiting for nRF camera to connect (timeout: {self._accept_timeout}s)...")
             self.pc_socket, client_address = self.server_socket.accept()
             self.pc_socket.settimeout(5.0)  # 5 second timeout for recv operations
+            self._throughput_window_start = time.time()
+            self._throughput_window_bytes = 0
             
             print(f"[TCP Server] ✓ Camera connected from {client_address[0]}:{client_address[1]}")
             return True
@@ -128,6 +150,7 @@ class TcpServer(BaseSocketClient):
                     print("[TCP] Connection closed by server (no data received)")
                     return None
                 data.extend(chunk)
+                self._update_throughput(len(chunk))
                 print(f"[TCP] Received {len(chunk)}/{rx_len} bytes")
             except socket.timeout:
                 print(f"[TCP] Timeout receiving data (got {len(data)}/{num_bytes} bytes)")
