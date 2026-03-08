@@ -264,8 +264,9 @@ static void tcp_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
     ARG_UNUSED(arg3);
     
     MSG_T msg;
+    bool initialized = false;
     
-    LOG_INF("TCP channel worker thread started");
+    LOG_INF("TCP: Thread created - waiting for INIT");
     
     while (tcp_running) {
         /* Wait for messages (500ms timeout) */
@@ -277,13 +278,25 @@ static void tcp_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
         /* Handle message based on command */
         switch (msg.cmd) {
             case CMD_INIT:
-                LOG_DBG("TCP: INIT");
-                msg.ack = 1;
+                if (!initialized) {
+                    LOG_INF("TCP: INIT");
+                    initialized = true;
+                    LOG_INF("TCP: INIT complete");
+                    msg.ack = 1;
+                } else {
+                    LOG_DBG("TCP: INIT - Already initialized");
+                    msg.ack = 1;
+                }
                 break;
                 
             case CMD_START:
-                LOG_DBG("TCP: START");
-                msg.ack = 1;
+                if (initialized) {
+                    LOG_INF("TCP: START");
+                    msg.ack = 1;
+                } else {
+                    LOG_ERR("TCP: START failed - not initialized");
+                    msg.ack = -1;
+                }
                 break;
                 
             case CMD_STOP:

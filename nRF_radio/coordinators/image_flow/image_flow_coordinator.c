@@ -142,15 +142,7 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 /* Record start time */
                 state->frame.start_time_ms = k_uptime_get();
 
-#ifdef nRF_STATIC_IMAGE
-                /* Static image mode: start immediately, no FRAME_PASS needed */
-                LOG_INF("IFC: nRF_STATIC_IMAGE mode - starting frame transfer");
-                state->frame.frame_in_progress = true;  /* Mark frame active */
-
-                /* Request first chunk (header) */
-                request_next_chunk(&state->frame);
-#else
-                /* Normal mode: wait for FRAME_PASS */
+                /* Wait for FRAME_PASS */
                 if (state->frame_pass_received) {
                     LOG_INF("IFC: IMAGE_READY: FRAME_PASS already received, starting transfer");
                     state->frame_pass_received = false;
@@ -161,7 +153,7 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 } else {
                     LOG_DBG("IFC: IMAGE_READY: waiting for FRAME_PASS");
                 }
-#endif
+
             }
             break;
 
@@ -277,7 +269,6 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 state->frame.frame_in_progress = false;
                 LOG_INF("IFC: frame_in_progress cleared, ready for next frame");
 
-#ifndef nRF_STATIC_IMAGE
                 /* Acknowledge FRAME_PASS back to CFC to indicate completion */
                 MSG_T ack_msg;
                 msg_init(&ack_msg);
@@ -287,7 +278,6 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
                 ack_msg.param = PARAM_EXEC_FRAME_PASS;
                 ack_msg.ack = 1;
                 k_msgq_put(&control_flow_task_queue, &ack_msg, K_NO_WAIT);
-#endif
 
                 frame_state_reset(f);
             } else {
@@ -311,8 +301,9 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
 
     image_flow_state_t *state = &image_flow_state;
     MSG_T msg;
+    bool initialized = false;
 
-    LOG_INF("IFC: Image flow coordinator thread started");
+    LOG_INF("IFC: Thread created - waiting for INIT");
 
     while (ifc_running) {
         int ret = k_msgq_get(&image_flow_task_queue, &msg, K_MSEC(500));
@@ -325,17 +316,28 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
         /* Process message based on command */
         switch (msg.cmd) {
             case CMD_INIT:
-                /* Handle INIT - just acknowledge */
-                LOG_DBG("IFC: INIT");
-                msg.ack = 1;
+                if (!initialized) {
+                    LOG_INF("IFC: INIT - Initializing image flow coordinator");
+                    memset(&image_flow_state, 0, sizeof(image_flow_state));
+                    initialized = true;
+                    LOG_INF("IFC: INIT complete");
+                    msg.ack = 1;
+                } else {
+                    LOG_DBG("IFC: INIT - Already initialized");
+                    msg.ack = 1;
+                }
                 break;
 
             case CMD_START:
-                /* Handle START - begin streaming */
-                LOG_INF("IFC: START streaming");
-                state->streaming = true;
-                frame_state_reset(&state->frame);
-                msg.ack = 1;
+                if (initialized) {
+                    LOG_INF("IFC: START - Activating streaming");
+                    state->streaming = true;
+                    frame_state_reset(&state->frame);
+                    msg.ack = 1;
+                } else {
+                    LOG_ERR("IFC: START failed - not initialized");
+                    msg.ack = -1;
+                }
                 break;
 
             case CMD_STOP:
@@ -374,10 +376,9 @@ static void image_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) {
  * Initialize image flow coordinator
  */
 int image_flow_coordinator_init(void) {
-    memset(&image_flow_state, 0, sizeof(image_flow_state));
     ifc_running = true;
 
-    /* Create thread */
+    /* Create thread - it will wait for CMD_INIT */
     k_thread_create(&ifc_thread_data, ifc_thread_stack,
                     K_THREAD_STACK_SIZEOF(ifc_thread_stack),
                     image_flow_coordinator_thread,
@@ -386,7 +387,6 @@ int image_flow_coordinator_init(void) {
 
     k_thread_name_set(&ifc_thread_data, "image_flow");
 
-    LOG_INF("IFC: Image flow coordinator initialized");
     return 0;
 }
 

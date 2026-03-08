@@ -74,13 +74,14 @@ void ControlFlowCoordinator(void *argument)
             /* Process message based on command */
             switch (msg.cmd) {
                 case CMD_INIT:
-                    gpio_ctrl_frame_handler_init();
                     external_msg_handler_init();
                     uprintf("%s:%d, CFC: INIT\r\n", __FILE__, __LINE__);
                     msg.ack = 1;
                     break;
 
                 case CMD_START:
+                    uprintf("%s:%d, CFC: START - Enabling GPIO interrupt after all init stages complete...\r\n", __FILE__, __LINE__);
+                    gpio_ctrl_frame_handler_init();
                     uprintf("%s:%d, CFC: START - activating external message handler\r\n", __FILE__, __LINE__);
                     external_msg_handler_set_started(true);
                     msg.ack = 1;

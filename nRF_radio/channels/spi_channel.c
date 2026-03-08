@@ -16,9 +16,6 @@
 #include "../coordinators/control_flow/gpio_handler.h"
 #include <string.h>
 #include "../coordinators/coordinators.h"
-#ifdef nRF_STATIC_IMAGE
-#include "../include/big_jpeg.h"
-#endif
 
 /* External buffer synchronizer queue */
 extern struct k_msgq buffer_synchronizer;
@@ -54,7 +51,7 @@ extern struct k_msgq image_flow_task_queue;
 typedef struct {
     const struct device *spi_dev;
     struct spi_config spi_cfg;
-    struct gpio_dt_spec tx_ready_gpio;       /* P0.23: Radio signals STM32 TX ready (output) */
+    struct gpio_dt_spec tx_ready_gpio;       /* P0.12: Radio signals STM32 TX ready (output) */
     bool initialized;
 } spi_channel_state_t;
 
@@ -298,64 +295,6 @@ static void handle_exec(MSG_T *msg) {
                 LOG_DBG("SPI: REQ_LEN=%u for buffer index %u address %p", req_len, msg->shared_buf.index, (void*)buffer_addr);
                 
                 if (buffer_addr && req_len > 0) {
-#ifdef nRF_STATIC_IMAGE
-                    /* Static image mode: handle header and image data */
-                    static uint32_t offset = 0;
-                    
-                    LOG_DBG("SPI: RECV_QUEUE req_len=%u, buf_idx=%u", req_len, msg->shared_buf.index);
-                    
-                    /* CRITICAL: Check if synchronizer has space BEFORE filling buffer */
-                    while (k_msgq_num_used_get(&buffer_synchronizer) >= 2) {
-                        LOG_DBG("SPI: buffer_synchronizer full (2/2), waiting for TCP to consume...");
-                        k_msleep(1);  /* Wait for TCP to dequeue */
-                    }
-                    LOG_DBG("SPI: synchronizer has space, proceeding with buffer fill");
-                    
-                    if (req_len == 4) {
-                        /* First chunk: Generate 4-byte header with frame size */
-                        buffer_addr[0] = (FIXED_IMAGE_SIZE) & 0xFF;
-                        buffer_addr[1] = (FIXED_IMAGE_SIZE >> 8) & 0xFF;
-                        buffer_addr[2] = (FIXED_IMAGE_SIZE >> 16) & 0xFF;
-                        buffer_addr[3] = (FIXED_IMAGE_SIZE >> 24) & 0xFF;
-                        
-                        LOG_INF("SPI: Generated header: [0]=0x%02X [1]=0x%02X [2]=0x%02X [3]=0x%02X (FIXED_IMAGE_SIZE=%u)",
-                                buffer_addr[0], buffer_addr[1], buffer_addr[2], buffer_addr[3], FIXED_IMAGE_SIZE);
-                        
-                        msg->ack = 1;
-                        offset = 0;  /* Reset offset for image data */
-                    } else {
-                        /* Subsequent chunks: memcpy image data */
-                        uint32_t copy_len = req_len;
-                        if (offset + copy_len > FIXED_IMAGE_SIZE) {
-                            copy_len = FIXED_IMAGE_SIZE - offset;
-                        }
-                        
-                        if (copy_len > 0) {
-                            memcpy(buffer_addr, &fixed_image_data[offset], copy_len);
-                            offset += copy_len;
-                            msg->ack = 1;
-                            LOG_DBG("SPI: memcpy %u bytes (offset=%u) into buffer %u", 
-                                    copy_len, offset - copy_len, msg->shared_buf.index);
-                        } else {
-                            msg->ack = -1;
-                        }
-                    }
-                    
-                    /* Push to buffer_synchronizer (should never block since we checked space) */
-                    if (msg->ack > 0) {
-                        MSG_T sync_msg = {0};
-                        sync_msg.shared_buf.index = msg->shared_buf.index;
-                        sync_msg.shared_buf.size = req_len;
-                        int ret = k_msgq_put(&buffer_synchronizer, &sync_msg, K_NO_WAIT);
-                        if (ret != 0) {
-                            LOG_ERR("SPI: Failed to enqueue to synchronizer (should never happen!)");
-                            msg->ack = -1;
-                        } else {
-                            /* Keep shared_buf fields in ACK for IFC tracking */
-                            msg->shared_buf.size = req_len;
-                        }
-                    }
-#else
                     LOG_DBG("SPI: receiving %u bytes into shared buffer %u", req_len, msg->shared_buf.index);
                     int rc = spi_recv(buffer_addr, req_len);
                     
@@ -371,7 +310,6 @@ static void handle_exec(MSG_T *msg) {
                     } else {
                         msg->ack = -1;
                     }
-#endif
                 } else {
                     LOG_ERR("SPI: invalid recv buffer");
                 }
@@ -394,14 +332,9 @@ static void spi_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
     ARG_UNUSED(arg3);
     
     MSG_T msg;
+    bool initialized = false;
     
-    LOG_INF("SPI channel worker thread started");
-    
-    /* Initialize hardware */
-    if (spi_hw_init() != 0) {
-        LOG_ERR("SPI: Failed to initialize hardware");
-        return;
-    }
+    LOG_INF("SPI: Thread created - waiting for INIT");
     
     while (spi_running) {
         /* Wait for messages (500ms timeout) */
@@ -415,13 +348,30 @@ static void spi_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
         /* Handle message based on command */
         switch (msg.cmd) {
             case CMD_INIT:
-                LOG_DBG("SPI: INIT");
-                msg.ack = 1;
+                if (!initialized) {
+                    LOG_INF("SPI: INIT - Initializing hardware");
+                    if (spi_hw_init() != 0) {
+                        LOG_ERR("SPI: Hardware initialization failed");
+                        msg.ack = -1;
+                    } else {
+                        initialized = true;
+                        LOG_INF("SPI: INIT complete");
+                        msg.ack = 1;
+                    }
+                } else {
+                    LOG_DBG("SPI: INIT - Already initialized");
+                    msg.ack = 1;
+                }
                 break;
                 
             case CMD_START:
-                LOG_DBG("SPI: START");
-                msg.ack = 1;
+                if (initialized) {
+                    LOG_INF("SPI: START");
+                    msg.ack = 1;
+                } else {
+                    LOG_ERR("SPI: START failed - not initialized");
+                    msg.ack = -1;
+                }
                 break;
                 
             case CMD_STOP:
@@ -457,7 +407,7 @@ static void spi_channel_worker_thread(void *arg1, void *arg2, void *arg3) {
 int spi_channel_init(void) {
     spi_running = true;
     
-    /* Create worker thread */
+    /* Create worker thread - it will wait for CMD_INIT */
     k_thread_create(&spi_thread_data, spi_thread_stack,
                     K_THREAD_STACK_SIZEOF(spi_thread_stack),
                     spi_channel_worker_thread,
@@ -466,7 +416,6 @@ int spi_channel_init(void) {
     
     k_thread_name_set(&spi_thread_data, "spi_channel");
     
-    LOG_INF("SPI channel initialized");
     return 0;
 }
 

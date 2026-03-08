@@ -82,7 +82,6 @@ struct channel {
 
 /* Channel instances */
 extern struct channel tcp_channel;
-extern struct channel udp_channel;
 extern struct channel ble_channel;
 extern struct channel spi_channel;
 

@@ -9,6 +9,7 @@
 #include "coordinators.h"
 #include "external_message_handler.h"
 #include "../utils/message_router.h"
+#include "gpio_handler.h"
 #include "message.h"
 #include <stdbool.h>
 #include <string.h>
@@ -138,9 +139,16 @@ static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) 
                 break;
                 
             case CMD_START:
-                LOG_INF("CFC: START - Beginning PING handshake with WCEPCB...");
-                k_timer_start(&cfc_periodic_timer, K_MSEC(CFC_PERIODIC_TICK_MS), K_MSEC(CFC_PERIODIC_TICK_MS));
-                msg.ack = 1;
+                LOG_INF("CFC: START - Enabling GPIO interrupts after all init stages complete...");
+                if (gpio_ctrl_frame_handler_init() == 0) {
+                    LOG_INF("CFC: GPIO interrupts enabled (P0.2, P0.3)");
+                    LOG_INF("CFC: Beginning PING handshake with WCEPCB...");
+                    k_timer_start(&cfc_periodic_timer, K_MSEC(CFC_PERIODIC_TICK_MS), K_MSEC(CFC_PERIODIC_TICK_MS));
+                    msg.ack = 1;
+                } else {
+                    LOG_ERR("CFC: GPIO interrupt enable failed");
+                    msg.ack = -1;
+                }
                 break;
                 
             case CMD_STOP:

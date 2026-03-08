@@ -106,9 +106,11 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
   HAL_GPIO_Init(SPI_CTRL_FRAME_TX_READY_GPIO_Port, &GPIO_InitStruct);
 
-  /* EXTI interrupt init*/
+  /* EXTI interrupt init - Priority set but NOT enabled yet */
+  /* Interrupt will be enabled in gpio_ctrl_frame_handler_init() */
+  /* which is called during CMD_START (Stage 3) after all init stages complete */
   HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
-  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+  /* HAL_NVIC_EnableIRQ(EXTI15_10_IRQn); */ /* Moved to CMD_START */
 
 }
 

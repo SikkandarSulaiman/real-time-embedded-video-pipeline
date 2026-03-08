@@ -47,19 +47,23 @@ void ctrl_frame_rx_available_isr(void)
 
 /**
  * Initialize GPIO handler for control frame interrupts
+ * Called during CMD_START (Stage 3) after all init stages are complete
  */
 void gpio_ctrl_frame_handler_init(void)
 {
     /* PD13 is already configured in MX_GPIO_Init() as:
      * - Mode: GPIO_MODE_IT_FALLING (interrupt on falling edge)
      * - Pull: GPIO_PULLUP
-     * - EXTI15_10_IRQn enabled with priority 5
-     * 
-     * PD11 will be configured dynamically by SPI channel when needed
+     * - Priority set but interrupt NOT enabled yet
+     *
+     * Now enable the NVIC interrupt after all 3 init stages are complete
      */
     
-    /* Enable ISR processing now that CFC and external message handler are ready */
+    /* Enable NVIC interrupt - actual hardware interrupt enable */
+    HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+    
+    /* Enable ISR processing now that all systems are ready */
     cfc_initialized = true;
     
-    uprintf("%s:%d, GPIO: Control frame handler initialized (ISR enabled)\r\n", __FILE__, __LINE__);
+    uprintf("%s:%d, GPIO: PD13 interrupt enabled after all 3 init stages complete\r\n", __FILE__, __LINE__);
 }

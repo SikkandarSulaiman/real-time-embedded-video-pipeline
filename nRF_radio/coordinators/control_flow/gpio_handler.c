@@ -22,8 +22,8 @@ extern struct k_msgq image_flow_task_queue;
 
 /* GPIO state */
 typedef struct {
-    struct gpio_dt_spec ctrl_rx_ready_gpio;  /* P0.30: STM32 signals control frame ready (input) */
-    struct gpio_dt_spec img_rx_ready_gpio;   /* P0.28: STM32 signals image frame ready (input) */
+    struct gpio_dt_spec ctrl_rx_ready_gpio;  /* P0.2: STM32 signals control frame ready (input) */
+    struct gpio_dt_spec img_rx_ready_gpio;   /* P0.3: STM32 signals image frame ready (input) */
     struct gpio_callback ctrl_rx_cb_data;
     struct gpio_callback img_rx_cb_data;
     bool initialized;
@@ -38,7 +38,7 @@ static void img_frame_rx_ready_isr(const struct device *dev, struct gpio_callbac
 /**
  * GPIO ISR for control frame ready signal (falling edge)
  * 
- * Called when WCEPCB sets P0.30 LOW to indicate control frame ready.
+ * Called when WCEPCB sets P0.2 LOW to indicate control frame ready.
  * Immediately queues PARAM_EXEC_RECV_QUEUE to SPI channel for reception.
  */
 static void ctrl_frame_rx_ready_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
@@ -63,7 +63,7 @@ static void ctrl_frame_rx_ready_isr(const struct device *dev, struct gpio_callba
 /**
  * GPIO ISR for image frame ready signal (falling edge)
  * 
- * Called when WCEPCB sets P0.28 LOW to indicate image data ready.
+ * Called when WCEPCB sets P0.3 LOW to indicate image data ready.
  * Queues PARAM_EXEC_FRAME_PASS directly to IFC to minimize latency.
  */
 static void img_frame_rx_ready_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
@@ -86,13 +86,14 @@ static void img_frame_rx_ready_isr(const struct device *dev, struct gpio_callbac
 
 /**
  * Initialize GPIO interrupt handlers
+ * Called during CMD_START (Stage 3) after all init stages are complete
  */
 int gpio_ctrl_frame_handler_init(void) {
     int ret;
     
     LOG_INF("Initializing GPIO interrupt handlers...");
     
-    /* 1. Configure Control Frame RX Ready GPIO (P0.30 input from STM32 PB14) */
+    /* 1. Configure Control Frame RX Ready GPIO (P0.2 input from STM32 PA5) */
     gpio_state.ctrl_rx_ready_gpio = (struct gpio_dt_spec)GPIO_DT_SPEC_GET(DT_NODELABEL(ctrl_frame_rx_ready), gpios);
     
     if (!device_is_ready(gpio_state.ctrl_rx_ready_gpio.port)) {
@@ -116,7 +117,7 @@ int gpio_ctrl_frame_handler_init(void) {
     gpio_add_callback(gpio_state.ctrl_rx_ready_gpio.port, &gpio_state.ctrl_rx_cb_data);
     LOG_INF("Control frame RX ready interrupt configured on P0.%d", gpio_state.ctrl_rx_ready_gpio.pin);
     
-    /* 2. Configure Image Frame RX Ready GPIO (P0.28 input from STM32 PD12) */
+    /* 2. Configure Image Frame RX Ready GPIO (P0.3 input from STM32 PD12) */
     gpio_state.img_rx_ready_gpio = (struct gpio_dt_spec)GPIO_DT_SPEC_GET(DT_NODELABEL(img_frame_rx_ready), gpios);
     
     if (!device_is_ready(gpio_state.img_rx_ready_gpio.port)) {

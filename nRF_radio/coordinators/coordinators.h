@@ -10,8 +10,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// #define nRF_STATIC_IMAGE
-
 /**
  * Control Flow Coordinator
  * Handles control messages and external message routing
