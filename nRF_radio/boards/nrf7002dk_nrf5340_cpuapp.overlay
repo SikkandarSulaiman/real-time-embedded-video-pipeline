@@ -19,12 +19,12 @@
         compatible = "gpio-keys";
         /* P0.2: Control frame RX ready from STM32 PA5 (safe GPIO, no WiFi conflict) */
         ctrl_frame_rx_ready: ctrl_frame_rx_ready {
-            gpios = <&gpio0 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+            gpios = <&gpio0 2 (GPIO_PULL_UP | GPIO_ACTIVE_HIGH)>;
             label = "Control frame RX ready from STM32";
         };
         /* P0.3: Image frame RX ready from STM32 PD12 (safe GPIO, no WiFi conflict) */
         img_frame_rx_ready: img_frame_rx_ready {
-            gpios = <&gpio0 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+            gpios = <&gpio0 3 (GPIO_PULL_UP | GPIO_ACTIVE_HIGH)>;
             label = "Image frame RX ready from STM32";
         };
     };

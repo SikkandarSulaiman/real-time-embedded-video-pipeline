@@ -14,7 +14,7 @@
 /* SPI_TX_MODE: 0 - Blocking Mode, 1 - DMA Mode */
 #define SPI_TX_MODE             1
 #define SPI_TX_COMPLETE_FLAG    0x01U
-#define SPI_CHUNK_WAIT_TIME_US  20U
+#define SPI_CHUNK_WAIT_TIME_US  10U
 #define GATE_SPI_TX             0
 
 static osEventFlagsId_t g_spi_tx_event_flags = NULL;

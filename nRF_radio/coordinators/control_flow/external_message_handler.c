@@ -14,18 +14,13 @@ LOG_MODULE_REGISTER(external_msg_handler, LOG_LEVEL_INF);
 /* Configuration macros */
 #define ENABLE_GET_UPTIME_PERIODIC      0  /* 1=Enable periodic GET_UPTIME requests, 0=Disable */
 #define GET_UPTIME_INTERVAL_MS          10000  /* Interval for GET_UPTIME requests (10 seconds) */
-#define SEND_PING_ON_INIT               1  /* 1=Send PING once after init, 0=Disable PING */
 
 /* External message handler state */
 typedef struct {
-    bool wcepcb_connected;
-    bool ping_sent;
     uint32_t last_get_uptime_time;
 } ext_msg_handler_state_t;
 
 static ext_msg_handler_state_t handler_state = {
-    .wcepcb_connected = false,
-    .ping_sent = false,
     .last_get_uptime_time = 0,
 };
 
@@ -34,41 +29,10 @@ extern struct k_msgq external_rx_queue;
 extern struct k_msgq external_tx_queue;
 extern struct k_msgq spi_channel_queue;
 
-#if (SEND_PING_ON_INIT == 1)
-static void send_ping_message(void) {
-    MSG_T ping_msg;
-    msg_init(&ping_msg);
-    ping_msg.msg_id = MSG_RADIO_WCEPCB_PING;
-    ping_msg.ack = 0;  /* Request */
-    
-    /* Enqueue to external_tx_queue */
-    if (k_msgq_put(&external_tx_queue, &ping_msg, K_NO_WAIT) == 0) {
-        /* Trigger SPI channel to send from queue */
-        MSG_T req;
-        msg_init(&req);
-        req.src_task = TASK_CONTROL_FLOW_COORD;
-        req.dest_task = TASK_SPI_CHANNEL;
-        req.cmd = CMD_EXEC;
-        req.param = PARAM_EXEC_SEND_QUEUE;
-        
-        if (k_msgq_put(&spi_channel_queue, &req, K_NO_WAIT) == 0) {
-            LOG_INF("EXT_MSG: >>> PING sent to WCEPCB <<<");
-            handler_state.ping_sent = true;
-        } else {
-            LOG_ERR("EXT_MSG: Failed to trigger SPI SEND_QUEUE for PING");
-        }
-    } else {
-        LOG_ERR("EXT_MSG: Failed to enqueue PING to external_tx_queue");
-    }
-}
-#endif
-
 /**
  * Initialize external message handler
  */
 void external_msg_handler_init(void) {
-    handler_state.wcepcb_connected = false;
-    handler_state.ping_sent = false;
     handler_state.last_get_uptime_time = 0;
     LOG_INF("EXT_MSG: Handler initialized");
 }
@@ -95,13 +59,6 @@ int external_msg_handler_process_msg(MSG_T *ext_msg) {
     }
     
     LOG_DBG("EXT_MSG: Processing msg_id 0x%08X, ack=%d", ext_msg->msg_id, ext_msg->ack);
-    
-    /* Check if this is a PING response (ack != 0) */
-    if (ext_msg->msg_id == MSG_RADIO_WCEPCB_PING && ext_msg->ack > 0) {
-        LOG_INF(">>> WCEPCB CONNECTED - PING acknowledged <<<");
-        handler_state.wcepcb_connected = true;
-        return 1;  /* Handled, request next control message */
-    }
     
     /* Check if this is a MSG_WCEPCB_RADIO_GET_UPTIME request (ack == 0) */
     if (ext_msg->msg_id == MSG_WCEPCB_RADIO_GET_UPTIME && ext_msg->ack == 0) {
@@ -207,17 +164,9 @@ static void send_get_uptime_request(void) {
 #endif /* ENABLE_GET_UPTIME_PERIODIC */
 
 /**
- * Periodic task to handle PING/UPTIME message cycle
- * Called every 100ms from CFC thread
+ * Periodic task handler (called from CFC timer)
  */
 void external_msg_handler_periodic_task(void) {
-#if SEND_PING_ON_INIT
-    /* Send PING once after system initialization */
-    if (!handler_state.ping_sent && handler_state.wcepcb_connected == false) {
-        send_ping_message();
-    }
-#endif
-
 #if ENABLE_GET_UPTIME_PERIODIC
     /* Send GET_UPTIME periodically if enabled */
     uint32_t now = get_system_uptime_ms();

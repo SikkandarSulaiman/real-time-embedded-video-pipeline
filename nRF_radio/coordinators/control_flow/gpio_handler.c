@@ -143,6 +143,31 @@ int gpio_ctrl_frame_handler_init(void) {
     
     gpio_state.initialized = true;
     LOG_INF("GPIO interrupt handlers initialized successfully");
+    
+    /* Check if ctrl_frame_rx_ready line is already LOW (STM32 already sent control message) */
+    int pin_state = gpio_pin_get_dt(&gpio_state.ctrl_rx_ready_gpio);
+    if (pin_state == 0) {
+        /* Line is LOW - STM32 initialized first and has a control message waiting */
+        LOG_INF(">>> SYNC: Control frame already pending (P0.2 is LOW) - triggering immediate read <<<");
+        
+        /* Queue RECV_QUEUE message to SPI channel to read the waiting control message */
+        MSG_T recv_msg;
+        msg_init(&recv_msg);
+        recv_msg.src_task = TASK_CONTROL_FLOW_COORD;
+        recv_msg.dest_task = TASK_SPI_CHANNEL;
+        recv_msg.cmd = CMD_EXEC;
+        recv_msg.param = PARAM_EXEC_RECV_QUEUE;
+        recv_msg.priority = PRIO_HIGH;
+        
+        if (k_msgq_put(&spi_channel_queue, &recv_msg, K_NO_WAIT) == 0) {
+            LOG_INF(">>> SYNC: Immediate control message read triggered - devices synced <<<");
+        } else {
+            LOG_ERR("Failed to queue immediate control message read");
+        }
+    } else {
+        LOG_INF("No pending control frame (P0.2 is HIGH) - waiting for STM32");
+    }
+    
     return 0;
 }
 

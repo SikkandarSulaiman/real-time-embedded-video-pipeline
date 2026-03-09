@@ -93,12 +93,6 @@ static void handle_exec(MSG_T *msg) {
             /* FRAME_PASS completion acknowledgment from IFC */
             LOG_DBG("CFC: FRAME_PASS ack received from IFC (ack=%d)", msg->ack);
             break;
-
-        case PARAM_EXEC_STREAM_ON:
-            /* STREAM_ON acknowledgment from WCEPCB via SPI */
-            LOG_DBG("CFC: generating STREAM_ON to WCEPCB");
-            cfc_external_gate_open = true;
-            break;
             
         default:
             LOG_WRN("CFC: unhandled exec param 0x%02X", msg->param);
@@ -142,7 +136,7 @@ static void control_flow_coordinator_thread(void *arg1, void *arg2, void *arg3) 
                 LOG_INF("CFC: START - Enabling GPIO interrupts after all init stages complete...");
                 if (gpio_ctrl_frame_handler_init() == 0) {
                     LOG_INF("CFC: GPIO interrupts enabled (P0.2, P0.3)");
-                    LOG_INF("CFC: Beginning PING handshake with WCEPCB...");
+                    LOG_INF("CFC: Ready for image streaming");
                     k_timer_start(&cfc_periodic_timer, K_MSEC(CFC_PERIODIC_TICK_MS), K_MSEC(CFC_PERIODIC_TICK_MS));
                     msg.ack = 1;
                 } else {

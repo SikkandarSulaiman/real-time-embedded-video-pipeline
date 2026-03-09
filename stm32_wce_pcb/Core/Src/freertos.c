@@ -367,11 +367,45 @@ void MasterThread(void *argument)
     } else {
         uprintf("MASTER: Stage 2 complete - CFC and SPI started\r\n");
     }
-    uprintf("MASTER: IFC will be started by nRF STREAM_ON command\r\n\r\n");
+    uprintf("\r\n");
+    
+    /* Wait before starting IFC */
+    osDelay(200);
+    
+    /* ======================================== */
+    /* Stage 3: Auto-start IFC for streaming   */
+    /* ======================================== */
+    uprintf("MASTER: Stage 3 - Auto-starting IFC for image streaming\r\n");
+    
+    send_command(ifc_msg_queue, TASK_IMAGE_FLOW_COORD, CMD_START);
+    
+    /* Wait for IFC START ACK */
+    bool ifc_start_ack = false;
+    timeout = 0;
+    
+    while (!ifc_start_ack && timeout < 100) {
+        MSG_T msg;
+        if (osMessageQueueGet(master_task_queue, &msg, NULL, 100) == osOK) {
+            if (msg.cmd == CMD_START && msg.dest_task == TASK_IMAGE_FLOW_COORD) {
+                ifc_start_ack = (msg.ack > 0);
+                if (ifc_start_ack) {
+                    uprintf("MASTER: IFC started - Image pipeline active\r\n");
+                }
+            }
+        }
+        timeout++;
+    }
+    
+    if (timeout >= 100) {
+        uprintf("MASTER: Stage 3 timeout - IFC did not respond\r\n");
+    } else {
+        uprintf("MASTER: Stage 3 complete - Image streaming active\r\n");
+    }
+    uprintf("\r\n");
     
     uprintf("======================================\r\n");
     uprintf("MASTER: All systems operational\r\n");
-    uprintf("MASTER: System ready - waiting for nRF\r\n");
+    uprintf("MASTER: Image streaming active\r\n");
     uprintf("======================================\r\n\r\n");
     
     /* Master thread can now idle or perform periodic monitoring */

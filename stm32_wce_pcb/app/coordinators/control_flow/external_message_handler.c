@@ -81,30 +81,6 @@ int process_external_msg(MSG_T *ext_msg)
         return 1;  /* Handled */
     }
     
-    /* Check if this is a STREAM_ON request from RADIO */
-    if (ext_msg->msg_id == MSG_RADIO_WCEPCB_EXEC_STREAM_ON && ext_msg->ack == 0) {
-        uprintf("%s:%d, EXT_MSG: STREAM_ON received from Radio - Enabling IFC pipeline\r\n", __FILE__, __LINE__);
-        
-        /* Send CMD_START to IFC to enable image capture pipeline */
-        extern osMessageQueueId_t ifc_msg_queue;
-        MSG_T start_msg;
-        msg_init(&start_msg);
-        start_msg.src_task = TASK_CONTROL_FLOW_COORD;
-        start_msg.dest_task = TASK_IMAGE_FLOW_COORD;
-        start_msg.cmd = CMD_START;
-        start_msg.param = PARAM_NONE;
-        
-        if (osMessageQueuePut(ifc_msg_queue, &start_msg, PRIO_NORMAL, 100) == osOK) {
-            uprintf("%s:%d, EXT_MSG: IFC CMD_START sent successfully\r\n", __FILE__, __LINE__);
-            ext_msg->ack = 1;  /* Acknowledge STREAM_ON */
-            return 2;  /* Send acknowledgment back to Radio */
-        } else {
-            uprintf("%s:%d, EXT_MSG: Failed to send CMD_START to IFC\r\n", __FILE__, __LINE__);
-            ext_msg->ack = -1;
-            return 2;
-        }
-    }
-    
     /* Unknown or unhandled message type */
     uprintf("%s:%d, EXT_MSG: Unhandled message type\r\n", __FILE__, __LINE__);
     return 1;
