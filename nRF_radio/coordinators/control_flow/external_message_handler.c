@@ -27,6 +27,8 @@ static ext_msg_handler_state_t handler_state = {
 /* External RX/TX queues (defined in control_flow_coordinator.c) */
 extern struct k_msgq external_rx_queue;
 extern struct k_msgq external_tx_queue;
+/* Image flow coordinator message queue */
+extern struct k_msgq image_flow_task_queue;
 extern struct k_msgq spi_channel_queue;
 
 /**
@@ -59,6 +61,32 @@ int external_msg_handler_process_msg(MSG_T *ext_msg) {
     }
     
     LOG_DBG("EXT_MSG: Processing msg_id 0x%08X, ack=%d", ext_msg->msg_id, ext_msg->ack);
+    
+    /* Check if this is IMAGE_READY from WCEPCB */
+    if (ext_msg->msg_id == MSG_WCEPCB_RADIO_EXEC_IMAGE_READY) {
+        uint32_t frame_size = ext_msg->val1_u32;
+        LOG_INF("EXT_MSG: IMAGE_READY from STM32, frame_size=%u", frame_size);
+        
+        /* Forward to Image Flow Coordinator as internal message */
+        MSG_T ifc_msg;
+        msg_init(&ifc_msg);
+        ifc_msg.src_task = TASK_CONTROL_FLOW_COORD;
+        ifc_msg.dest_task = TASK_IMAGE_FLOW_COORD;
+        ifc_msg.cmd = CMD_EXEC;
+        ifc_msg.param = PARAM_EXEC_IMAGE_READY;
+        ifc_msg.val1_u32 = frame_size;
+        ifc_msg.priority = PRIO_VERY_HIGH;
+        ifc_msg.origin = ORIGIN_INTERNAL;
+        
+        if (k_msgq_put(&image_flow_task_queue, &ifc_msg, K_NO_WAIT) == 0) {
+            LOG_DBG("EXT_MSG: IMAGE_READY forwarded to IFC");
+        } else {
+            LOG_ERR("EXT_MSG: Failed to forward IMAGE_READY to IFC");
+            return -1;
+        }
+        
+        return 1;  /* Handled, request next message */
+    }
     
     /* Check if this is a MSG_WCEPCB_RADIO_GET_UPTIME request (ack == 0) */
     if (ext_msg->msg_id == MSG_WCEPCB_RADIO_GET_UPTIME && ext_msg->ack == 0) {

@@ -96,7 +96,7 @@ static void request_next_chunk(frame_state_t *f) {
     req.src_task = TASK_IMAGE_FLOW_COORD;
     req.dest_task = TASK_SPI_CHANNEL;
     req.cmd = CMD_EXEC;
-    req.param = PARAM_EXEC_RECV_QUEUE;
+    req.param = PARAM_EXEC_RECV_BUFFER;
     req.shared_buf.index = (f->next_rx_buf == 0) ? SHARED_BUF_IMG0 : SHARED_BUF_IMG1;
     req.shared_buf.size = chunk;
     req.priority = PRIO_NORMAL;
@@ -185,7 +185,7 @@ static void handle_exec(MSG_T *msg, image_flow_state_t *state) {
             }
             break;
 
-        case PARAM_EXEC_RECV_QUEUE:
+        case PARAM_EXEC_RECV_BUFFER:
             /* Handle SPI RX completion - buffer already pushed to synchronizer */
             if (!state->streaming || msg->ack == 0) {
                 break;

@@ -167,39 +167,6 @@ void external_msg_handler_set_started(bool started) {
 }
 
 /**
- * Send PING message to Radio
- */
-static void send_ping_message(void) {
-    extern osMessageQueueId_t external_tx_queue;
-    extern osMessageQueueId_t spi_channel_queue;
-    
-    /* Create PING message */
-    MSG_T ping_msg;
-    msg_init(&ping_msg);
-    ping_msg.msg_id = MSG_WCEPCB_RADIO_PING;
-    ping_msg.ack = 0;  /* Request, not response */
-    
-    /* Enqueue to external_tx_queue */
-    if (osMessageQueuePut(external_tx_queue, &ping_msg, PRIO_NORMAL, 100) == osOK) {
-        /* Trigger SPI channel to send from queue */
-        MSG_T req;
-        msg_init(&req);
-        req.src_task = TASK_CONTROL_FLOW_COORD;
-        req.dest_task = TASK_SPI_CHANNEL;
-        req.cmd = CMD_EXEC;
-        req.param = PARAM_EXEC_SEND_QUEUE;
-        
-        if (osMessageQueuePut(spi_channel_queue, &req, PRIO_NORMAL, 100) == osOK) {
-            uprintf("%s:%d, EXT_MSG: Sent PING to check Radio availability\r\n", __FILE__, __LINE__);
-        } else {
-            uprintf("%s:%d, EXT_MSG: Failed to trigger SPI SEND_QUEUE for PING\r\n", __FILE__, __LINE__);
-        }
-    } else {
-        uprintf("%s:%d, EXT_MSG: Failed to enqueue PING to external_tx_queue\r\n", __FILE__, __LINE__);
-    }
-}
-
-/**
  * Periodic task to handle PING/UPTIME message cycle
  * Called every 100ms from CFC thread
  */

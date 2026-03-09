@@ -69,9 +69,15 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
     msg.val1_u32 = Size;
 
     delay_us(SPI_CHUNK_WAIT_TIME_US);
-    SPI_CTRL_PIN_READY();
+    uprintf("%s:%d, Transmitting control message %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\r\n", __FILE__, __LINE__,
+        ((uint8_t*)&msg)[0], ((uint8_t*)&msg)[1], ((uint8_t*)&msg)[2], ((uint8_t*)&msg)[3],
+        ((uint8_t*)&msg)[4], ((uint8_t*)&msg)[5], ((uint8_t*)&msg)[6], ((uint8_t*)&msg)[7],
+        ((uint8_t*)&msg)[8], ((uint8_t*)&msg)[9], ((uint8_t*)&msg)[10], ((uint8_t*)&msg)[11],
+        ((uint8_t*)&msg)[12], ((uint8_t*)&msg)[13], ((uint8_t*)&msg)[14], ((uint8_t*)&msg)[15]);
     ret = HAL_SPI_Transmit(hspi, (uint8_t*)&msg, sizeof(MSG_T), HAL_MAX_DELAY);
     SPI_CTRL_PIN_RELEASE();
+
+    uprintf("%s:%d, Control message sent, now transmitting image data\r\n", __FILE__, __LINE__);
 
     /* Transmit entire frame continuously without chunking */
     delay_us(SPI_CHUNK_WAIT_TIME_US);
@@ -160,7 +166,31 @@ static void handle_exec_cmd(MSG_T *msg)
             break;
 
         case PARAM_EXEC_SEND:
-            /* Transmit data */
+            /* Transmit inline payload (≤4 bytes) from message payload field */
+            start_time = HAL_GetTick();
+            {
+                uint16_t payload_size = msg->p2;
+
+                if (payload_size == 0 || payload_size > 4) {
+                    uprintf("%s:%d, SEND: Invalid payload size %u (must be 1-4 bytes)\r\n", __FILE__, __LINE__, payload_size);
+                    msg->ack = -1;
+                    break;
+                }
+
+                uprintf("%s:%d, SPI: Transmitting %u bytes (inline payload)\r\n", __FILE__, __LINE__, payload_size);
+                if (HAL_OK != HAL_SPI_Transmit(&hspi2, msg->payload, payload_size, HAL_MAX_DELAY)) {
+                    uprintf("%s:%d, SEND: Failed\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                    break;
+                }
+                uprintf("%s:%d, SPI: SEND successful\r\n", __FILE__, __LINE__);
+                uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
+                msg->ack = 1;
+            }
+            break;
+
+        case PARAM_EXEC_SEND_BUFFER:
+            /* Transmit large buffer (> 4 bytes) */
             start_time = HAL_GetTick();
             {
                 uint8_t buf_idx = msg->shared_buf.index;
@@ -168,7 +198,7 @@ static void handle_exec_cmd(MSG_T *msg)
                 uint32_t tx_size;
 
                 if ((buf_idx - SHARED_BUF_JPEG0) >= JPEG_BUFFER_COUNT) {
-                    uprintf("%s:%d, TX: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
+                    uprintf("%s:%d, SEND_BUFFER: Invalid buffer index %u\r\n", __FILE__, __LINE__, buf_idx);
                     msg->ack = -1;
                     break;
                 }
@@ -177,29 +207,51 @@ static void handle_exec_cmd(MSG_T *msg)
                 tx_size = msg->shared_buf.size;
 
                 if (tx_buffer == NULL) {
-                    uprintf("%s:%d, TX: Invalid buffer address\r\n", __FILE__, __LINE__);
+                    uprintf("%s:%d, SEND_BUFFER: Invalid buffer address\r\n", __FILE__, __LINE__);
                     msg->ack = -1;
                     break;
                 }
 
                 if (tx_size == 0 || tx_size > JPEG_BUFFER_SIZE) {
-                    uprintf("%s:%d, TX: Invalid buffer size %lu\r\n", __FILE__, __LINE__, tx_size);
+                    uprintf("%s:%d, SEND_BUFFER: Invalid buffer size %lu\r\n", __FILE__, __LINE__, tx_size);
                     msg->ack = -1;
                     break;
                 }
 #if GATE_SPI_TX == 0
                 uprintf("%s:%d, SPI: Transmitting %lu bytes from buffer %u\r\n", __FILE__, __LINE__, tx_size, buf_idx);
                 if (HAL_OK != tx_spi_wrapper(&hspi2, tx_buffer, tx_size)) {
-                    uprintf("%s:%d, TX: Failed\r\n", __FILE__, __LINE__);
+                    uprintf("%s:%d, SEND_BUFFER: Failed\r\n", __FILE__, __LINE__);
                     msg->ack = -1;
                     break;
                 }
-                uprintf("%s:%d, SPI: TX successful\r\n", __FILE__, __LINE__);
+                uprintf("%s:%d, SPI: SEND_BUFFER successful\r\n", __FILE__, __LINE__);
 #else
                 osDelay(12);
 #endif
                 uprintf("   [TX] %lums\r\n", HAL_GetTick() - start_time);
                 msg->ack = 1;
+            }
+            break;
+
+        case PARAM_EXEC_RECV:
+            /* Receive inline payload (≤4 bytes) into message payload field */
+            {
+                uint16_t payload_size = msg->p2;
+
+                if (payload_size == 0 || payload_size > 4) {
+                    uprintf("%s:%d, RECV: Invalid payload size %u (must be 1-4 bytes)\r\n", __FILE__, __LINE__, payload_size);
+                    msg->ack = -1;
+                    break;
+                }
+
+                uprintf("%s:%d, SPI: Receiving %u bytes (inline payload)\r\n", __FILE__, __LINE__, payload_size);
+                if (HAL_OK == HAL_SPI_Receive(&hspi2, msg->payload, payload_size, HAL_MAX_DELAY)) {
+                    msg->ack = 1;
+                    uprintf("%s:%d, SPI: RECV successful\r\n", __FILE__, __LINE__);
+                } else {
+                    uprintf("%s:%d, RECV: Failed\r\n", __FILE__, __LINE__);
+                    msg->ack = -1;
+                }
             }
             break;
 

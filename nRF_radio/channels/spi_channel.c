@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(spi_channel, LOG_LEVEL_DBG);
 
 /* SPI Configuration */
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
-#define SPI_FREQUENCY 16000000  /* 16 MHz */
+#define SPI_FREQUENCY 8000000
 #define MY_SPI_MASTER DT_NODELABEL(my_spi_master)
 
 /* Thread configuration */
@@ -155,7 +155,7 @@ static int spi_send(const uint8_t *data, uint32_t len) {
     
     /* Generate single falling-edge pulse for STM32 (pin is HIGH by default) */
     gpio_pin_set_dt(&state->tx_ready_gpio, 0);  /* HIGH->LOW: triggers STM32 falling-edge interrupt */
-    k_sleep(K_MSEC(1000));  /* Hold LOW for 4 ms to ensure STM32 detects it */
+    k_sleep(K_MSEC(4));  /* Hold LOW for 4 ms to ensure STM32 detects it */
     int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
     gpio_pin_set_dt(&state->tx_ready_gpio, 1);  /* Return to HIGH (idle state) immediately */
     
@@ -178,20 +178,9 @@ static int spi_recv(uint8_t *data, uint32_t len) {
         return -1;
     }
     
-    /* Use destination buffer for TX too - we're overwriting it anyway with RX data */
-    struct spi_buf tx_buf = {
-        .buf = data,
-        .len = len
-    };
-    
     struct spi_buf rx_buf = {
         .buf = data,
         .len = len
-    };
-    
-    const struct spi_buf_set tx_bufs = {
-        .buffers = &tx_buf,
-        .count = 1
     };
     
     const struct spi_buf_set rx_bufs = {
@@ -199,7 +188,7 @@ static int spi_recv(uint8_t *data, uint32_t len) {
         .count = 1
     };
     
-    int ret = spi_transceive(state->spi_dev, &state->spi_cfg, &tx_bufs, &rx_bufs);
+    int ret = spi_read(state->spi_dev, &state->spi_cfg, &rx_bufs);
     
     if (ret < 0) {
         LOG_ERR("SPI recv failed: %d", ret);
@@ -228,7 +217,26 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_SEND:
-            LOG_DBG("SPI: SEND command, size=%u", msg->shared_buf.size);
+            /* Send inline payload (≤4 bytes) from message payload field */
+            LOG_DBG("SPI: SEND command (inline payload), size=%u", msg->p2);
+            msg->ack = -1;
+            {
+                uint16_t payload_size = msg->p2;
+                
+                if (payload_size > 0 && payload_size <= 4) {
+                    LOG_DBG("SPI: sending %u bytes from message payload", payload_size);
+                    int rc = spi_send(msg->payload, payload_size);
+                    msg->ack = (rc == 0) ? 1 : -1;
+                    LOG_DBG("SPI: SEND completed with ack=%d", msg->ack);
+                } else {
+                    LOG_ERR("SPI: invalid payload size %u (must be 1-4 bytes)", payload_size);
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_SEND_BUFFER:
+            /* Send large buffer (> 4 bytes, internal data) */
+            LOG_DBG("SPI: SEND_BUFFER command, size=%u", msg->shared_buf.size);
             msg->ack = -1;
             {
                 uint8_t buffer_index = msg->shared_buf.index;
@@ -237,11 +245,11 @@ static void handle_exec(MSG_T *msg) {
                 
                 if (buffer_addr && buffer_size > 0) {
                     LOG_DBG("SPI: sending %u bytes from shared buffer %u", buffer_size, buffer_index);
-                    int rc = spi_send(buffer_addr, sizeof(MSG_T));
+                    int rc = spi_send(buffer_addr, buffer_size);
                     msg->ack = (rc == 0) ? 1 : -1;
-                    LOG_DBG("SPI: SEND completed with ack=%d", msg->ack);
+                    LOG_DBG("SPI: SEND_BUFFER completed with ack=%d", msg->ack);
                 } else {
-                    LOG_ERR("SPI: invalid send buffer or payload");
+                    LOG_ERR("SPI: invalid send buffer or size");
                 }
             }
             break;
@@ -267,26 +275,57 @@ static void handle_exec(MSG_T *msg) {
             break;
             
         case PARAM_EXEC_RECV:
-            LOG_DBG("SPI: RECV command (legacy), size=%u", msg->shared_buf.size);
+            /* Receive inline payload (≤4 bytes) into message payload field */
+            LOG_DBG("SPI: RECV command (inline payload), size=%u", msg->p2);
             msg->ack = -1;
             {
-                uint32_t req_len = msg->shared_buf.size;
-                uint8_t *buffer_addr = shared_buf_get(msg->shared_buf.index);
+                uint16_t payload_size = msg->p2;
                 
-                if (buffer_addr && req_len > 0) {
-                    LOG_DBG("SPI: receiving %u bytes into shared buffer %u", req_len, msg->shared_buf.index);
-                    int rc = spi_recv(buffer_addr, req_len);
+                if (payload_size > 0 && payload_size <= 4) {
+                    LOG_DBG("SPI: receiving %u bytes into message payload", payload_size);
+                    int rc = spi_recv(msg->payload, payload_size);
                     msg->ack = (rc == 0) ? 1 : -1;
-                    msg->p2 = (uint16_t)req_len;
                 } else {
-                    LOG_ERR("SPI: invalid recv buffer");
+                    LOG_ERR("SPI: invalid payload size %u (must be 1-4 bytes)", payload_size);
                 }
             }
             break;
             
         case PARAM_EXEC_RECV_QUEUE:
-            /* Receive into buffer and push to synchronizer for image data pipeline */
-            LOG_DBG("SPI: RECV_QUEUE command (image pipeline)");
+            /* Receive 16-byte external message and enqueue to external_rx_queue */
+            LOG_DBG("SPI: RECV_QUEUE command (control message)");
+            msg->ack = -1;
+            {
+                MSG_T rx_msg;
+                
+                int rc = spi_recv((uint8_t*)&rx_msg, sizeof(MSG_T));
+                if (rc == 0) {
+                    LOG_DBG("SPI: RECV_QUEUE received message id=0x%08X", rx_msg.msg_id);
+                    rx_msg.origin = ORIGIN_EXTERNAL;
+
+                    if (is_valid_msg(&rx_msg)) {
+                        /* Enqueue to external_rx_queue */
+                        if (k_msgq_put(&external_rx_queue, &rx_msg, K_NO_WAIT) == 0) {
+                            msg->ack = 1;
+                            LOG_DBG("SPI: Control message enqueued to external_rx_queue");
+                        } else {
+                            LOG_ERR("SPI: Failed to enqueue to external_rx_queue");
+                            msg->ack = -1;
+                        }
+                    } else {
+                        LOG_WRN("SPI: RECV_QUEUE received invalid message");
+                    }
+                    
+                } else {
+                    LOG_ERR("SPI: RECV_QUEUE failed");
+                    msg->ack = -1;
+                }
+            }
+            break;
+            
+        case PARAM_EXEC_RECV_BUFFER:
+            /* Receive large buffer (> 4 bytes) and push to synchronizer for image data pipeline */
+            LOG_DBG("SPI: RECV_BUFFER command (image pipeline)");
             msg->ack = -1;
             {
                 uint32_t req_len = msg->shared_buf.size;

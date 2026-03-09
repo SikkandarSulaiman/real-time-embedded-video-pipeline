@@ -88,7 +88,7 @@ static void drive_pipeline(void)
     /* TX compressed JPEG data - start from cycle 2 */
     if (cycle_num > 1 && jpeg_sizes[tx_buf] > 0) {
         expected_flags |= EVT_TX_DONE;
-        build_worker_msg(&msg, PARAM_EXEC_SEND, TASK_SPI_CHANNEL);
+        build_worker_msg(&msg, PARAM_EXEC_SEND_BUFFER, TASK_SPI_CHANNEL);
         msg.shared_buf.index = tx_buf + SHARED_BUF_JPEG0;
         msg.shared_buf.size = jpeg_sizes[msg.shared_buf.index - SHARED_BUF_JPEG0];
         route_message(&msg);
@@ -126,7 +126,7 @@ static void handle_exec_cmd(MSG_T *msg)
         osEventFlagsSet(ifc_event_flags, EVT_JPEG_DONE);
         break;
         
-    case PARAM_EXEC_SEND:
+    case PARAM_EXEC_SEND_BUFFER:
         if (msg->dest_task == TASK_SPI_CHANNEL) {
             if (msg->ack < 0) {
                 uprintf("%s:%d, TX: Transmission failed\r\n", __FILE__, __LINE__);

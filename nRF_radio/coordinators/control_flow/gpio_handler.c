@@ -159,6 +159,7 @@ int gpio_ctrl_frame_handler_init(void) {
         recv_msg.param = PARAM_EXEC_RECV_QUEUE;
         recv_msg.priority = PRIO_HIGH;
         
+        k_sleep(K_MSEC(1000));  /* Short delay to ensure SPI channel is ready before queuing */   
         if (k_msgq_put(&spi_channel_queue, &recv_msg, K_NO_WAIT) == 0) {
             LOG_INF(">>> SYNC: Immediate control message read triggered - devices synced <<<");
         } else {
