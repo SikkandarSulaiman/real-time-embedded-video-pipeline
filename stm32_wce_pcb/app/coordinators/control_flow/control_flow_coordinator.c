@@ -77,6 +77,7 @@ void ControlFlowCoordinator(void *argument)
                     external_msg_handler_init();
                     uprintf("%s:%d, CFC: INIT\r\n", __FILE__, __LINE__);
                     msg.ack = 1;
+                    route_message(&msg);  /* Send ACK back to master */
                     break;
 
                 case CMD_START:
@@ -85,6 +86,7 @@ void ControlFlowCoordinator(void *argument)
                     uprintf("%s:%d, CFC: START - activating external message handler\r\n", __FILE__, __LINE__);
                     external_msg_handler_set_started(true);
                     msg.ack = 1;
+                    route_message(&msg);  /* Send ACK back to master */
                     break;
 
                 case CMD_EXEC:

@@ -233,12 +233,14 @@ void SpiChannelThread(void *argument)
                 g_spi_tx_event_flags = osEventFlagsNew(NULL);
                 uprintf("%s:%d, SPI: INIT complete\r\n", __FILE__, __LINE__);
                 msg.ack = 1;
+                route_message(&msg);  /* Send ACK back to master */
                 break;
 
             case CMD_START:
                 /* Start SPI operations */
                 uprintf("%s:%d, SPI: START\r\n", __FILE__, __LINE__);
                 msg.ack = 1;
+                route_message(&msg);  /* Send ACK back to master */
                 break;
 
             case CMD_STOP:

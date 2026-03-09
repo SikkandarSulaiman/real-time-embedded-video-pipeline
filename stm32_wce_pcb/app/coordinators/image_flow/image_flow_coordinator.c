@@ -158,6 +158,7 @@ void ImageFlowCoordinator(void *argument)
                     Camera_Init_Sequence();
                     uprintf("%s:%d, IFC: INIT complete\r\n", __FILE__, __LINE__);
                     msg.ack = 1;
+                    route_message(&msg);  /* Send ACK back to master */
                 break;
 
                 case CMD_START:
@@ -165,6 +166,8 @@ void ImageFlowCoordinator(void *argument)
                         uprintf("%s:%d, IFC: START - Activating image pipeline\r\n", __FILE__, __LINE__);
                         pipeline_running = true;
                         cycle_num = 0;
+                        msg.ack = 1;
+                        route_message(&msg);  /* Send ACK back to master */
                         /* Start first pipeline cycle */
                         drive_pipeline();
                     }

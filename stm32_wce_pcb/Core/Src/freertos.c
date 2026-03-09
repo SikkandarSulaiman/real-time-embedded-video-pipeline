@@ -55,6 +55,9 @@ extern osMessageQueueId_t capture_msg_queue;
 extern osMessageQueueId_t jpeg_msg_queue;
 extern osMessageQueueId_t spi_channel_queue;
 
+/* Master task queue for ACK tracking */
+osMessageQueueId_t master_task_queue = NULL;
+
 /* External message queues for control flow */
 osMessageQueueId_t external_rx_queue = NULL;
 osMessageQueueId_t external_tx_queue = NULL;
@@ -131,7 +134,9 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-  osMessageQueueAttr_t msg_queue_attr = {.name = "ifc_msg_queue"};
+  osMessageQueueAttr_t msg_queue_attr = {.name = "master_task_queue"};
+  master_task_queue = osMessageQueueNew(16, sizeof(MSG_T), &msg_queue_attr);
+  msg_queue_attr.name = "ifc_msg_queue";
   ifc_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
   msg_queue_attr.name = "cfc_msg_queue";
   cfc_msg_queue = osMessageQueueNew(6, sizeof(MSG_T), &msg_queue_attr);
@@ -232,32 +237,25 @@ void StartDefaultTask(void *argument)
 /* USER CODE BEGIN Application */
 
 /**
- * Helper function to send command and wait for acknowledgment
+ * Helper function to send command (ACK will be received via master_task_queue)
  */
-static int send_cmd_wait_ack(osMessageQueueId_t queue, uint8_t dest_task, uint8_t cmd, const char* task_name)
+static void send_command(osMessageQueueId_t queue, uint8_t dest_task, uint8_t cmd)
 {
     MSG_T msg;
     msg_init(&msg);
-    msg.src_task = TASK_NONE;
+    msg.src_task = TASK_MAIN;  /* Set src so ACKs route back to master */
     msg.dest_task = dest_task;
     msg.cmd = cmd;
     msg.priority = PRIO_NORMAL;
+    msg.scope = SCOPE_PRIVATE;  /* Internal message */
     
     if (osMessageQueuePut(queue, &msg, PRIO_NORMAL, 100) != osOK) {
-        uprintf("MASTER: Failed to send %s to %s\r\n", 
-                (cmd == CMD_INIT ? "INIT" : "START"), task_name);
-        return -1;
+        uprintf("MASTER: Failed to send CMD 0x%02X to task 0x%02X\r\n", cmd, dest_task);
     }
-    
-    /* Note: In this simple implementation, we don't wait for ACK.
-     * The threads will process messages in order. For production,
-     * consider implementing ACK mechanism with message routing back to master. */
-    
-    return 0;
 }
 
 /**
- * Master thread - handles initialization and startup sequence
+ * Master thread - handles initialization and startup sequence with ACK tracking
  */
 void MasterThread(void *argument)
 {
@@ -275,43 +273,115 @@ void MasterThread(void *argument)
     /* Wait for all threads to be created and ready */
     osDelay(100);
     
+    uprintf("MASTER: Starting 3-stage initialization\r\n\r\n");
+    
+    /* ======================================== */
+    /* Stage 1: Send INIT to all threads       */
+    /* ======================================== */
     uprintf("MASTER: Stage 1 - Sending INIT to all coordinators and channels\r\n");
     
     /* Send INIT to all threads */
-    send_cmd_wait_ack(cfc_msg_queue, TASK_CONTROL_FLOW_COORD, CMD_INIT, "CFC");
-    osDelay(50);
+    send_command(cfc_msg_queue, TASK_CONTROL_FLOW_COORD, CMD_INIT);
+    send_command(ifc_msg_queue, TASK_IMAGE_FLOW_COORD, CMD_INIT);
+    send_command(spi_channel_queue, TASK_SPI_CHANNEL, CMD_INIT);
     
-    send_cmd_wait_ack(ifc_msg_queue, TASK_IMAGE_FLOW_COORD, CMD_INIT, "IFC");
-    osDelay(50);
+    /* Wait for INIT ACKs from all threads */
+    bool cfc_init_ack = false;
+    bool ifc_init_ack = false;
+    bool spi_init_ack = false;
+    uint32_t timeout = 0;
     
-    send_cmd_wait_ack(spi_channel_queue, TASK_SPI_CHANNEL, CMD_INIT, "SPI");
-    osDelay(50);
+    while ((!cfc_init_ack || !ifc_init_ack || !spi_init_ack) && timeout < 100) {
+        MSG_T msg;
+        if (osMessageQueueGet(master_task_queue, &msg, NULL, 100) == osOK) {
+            if (msg.cmd == CMD_INIT) {
+                if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
+                    cfc_init_ack = (msg.ack > 0);
+                    if (cfc_init_ack) {
+                        uprintf("MASTER: CFC initialized\r\n");
+                    }
+                } else if (msg.dest_task == TASK_IMAGE_FLOW_COORD) {
+                    ifc_init_ack = (msg.ack > 0);
+                    if (ifc_init_ack) {
+                        uprintf("MASTER: IFC initialized (camera ready)\r\n");
+                    }
+                } else if (msg.dest_task == TASK_SPI_CHANNEL) {
+                    spi_init_ack = (msg.ack > 0);
+                    if (spi_init_ack) {
+                        uprintf("MASTER: SPI channel initialized\r\n");
+                    } else {
+                        uprintf("MASTER: SPI channel init failed\r\n");
+                    }
+                }
+            }
+        }
+        timeout++;
+    }
     
-    uprintf("MASTER: Stage 1 complete - All threads initialized\r\n\r\n");
+    if (timeout >= 100) {
+        uprintf("MASTER: Stage 1 timeout - not all threads responded\r\n");
+    } else {
+        uprintf("MASTER: Stage 1 complete - All threads initialized\r\n");
+    }
+    uprintf("\r\n");
     
-    /* Wait a bit before starting */
-    osDelay(100);
+    /* Wait before starting Stage 2 */
+    osDelay(200);
     
-    uprintf("MASTER: Stage 2 - Sending START to all coordinators and channels\r\n");
+    /* ======================================== */
+    /* Stage 2: Send START to threads          */
+    /* ======================================== */
+    uprintf("MASTER: Stage 2 - Sending START to coordinators and channels\r\n");
     
-    /* Send START to all threads in proper order */
-    send_cmd_wait_ack(spi_channel_queue, TASK_SPI_CHANNEL, CMD_START, "SPI");
-    osDelay(50);
+    /* Send START to threads in proper order */
+    send_command(spi_channel_queue, TASK_SPI_CHANNEL, CMD_START);
+    send_command(cfc_msg_queue, TASK_CONTROL_FLOW_COORD, CMD_START);
     
-    send_cmd_wait_ack(cfc_msg_queue, TASK_CONTROL_FLOW_COORD, CMD_START, "CFC");
-    osDelay(50);
+    /* Wait for START ACKs */
+    bool cfc_start_ack = false;
+    bool spi_start_ack = false;
+    timeout = 0;
     
-    /* Note: IFC will be started by nRF via STREAM_ON command through CFC */
-    uprintf("MASTER: Stage 2 complete - CFC and SPI started\r\n");
+    while ((!cfc_start_ack || !spi_start_ack) && timeout < 100) {
+        MSG_T msg;
+        if (osMessageQueueGet(master_task_queue, &msg, NULL, 100) == osOK) {
+            if (msg.cmd == CMD_START) {
+                if (msg.dest_task == TASK_CONTROL_FLOW_COORD) {
+                    cfc_start_ack = (msg.ack > 0);
+                    if (cfc_start_ack) {
+                        uprintf("MASTER: CFC started (GPIO interrupts enabled)\r\n");
+                    }
+                } else if (msg.dest_task == TASK_SPI_CHANNEL) {
+                    spi_start_ack = (msg.ack > 0);
+                    if (spi_start_ack) {
+                        uprintf("MASTER: SPI channel started\r\n");
+                    }
+                }
+            }
+        }
+        timeout++;
+    }
+    
+    if (timeout >= 100) {
+        uprintf("MASTER: Stage 2 timeout - not all threads responded\r\n");
+    } else {
+        uprintf("MASTER: Stage 2 complete - CFC and SPI started\r\n");
+    }
     uprintf("MASTER: IFC will be started by nRF STREAM_ON command\r\n\r\n");
     
-    uprintf("====================================\r\n");
+    uprintf("======================================\r\n");
+    uprintf("MASTER: All systems operational\r\n");
     uprintf("MASTER: System ready - waiting for nRF\r\n");
-    uprintf("====================================\r\n\r\n");
+    uprintf("======================================\r\n\r\n");
     
     /* Master thread can now idle or perform periodic monitoring */
     while (1) {
-        osDelay(5000);
+        MSG_T msg;
+        if (osMessageQueueGet(master_task_queue, &msg, NULL, 5000) == osOK) {
+            /* Drain master task queue for logging */
+            uprintf("MASTER: Received msg src=0x%02X dest=0x%02X cmd=0x%02X param=0x%02X ack=%d\r\n",
+                msg.src_task, msg.dest_task, msg.cmd, msg.param, msg.ack);
+        }
         /* Could add periodic health checks here */
     }
 }

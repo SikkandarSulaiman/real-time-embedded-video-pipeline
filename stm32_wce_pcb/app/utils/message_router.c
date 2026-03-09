@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 /* External queue declarations - defined in threads */
+extern osMessageQueueId_t master_task_queue;
 extern osMessageQueueId_t ifc_msg_queue;
 extern osMessageQueueId_t cfc_msg_queue;
 extern osMessageQueueId_t capture_msg_queue;
@@ -16,6 +17,8 @@ extern osMessageQueueId_t spi_channel_queue;
  */
 static osMessageQueueId_t get_task_queue_by_id(uint8_t task_id) {
     switch (task_id) {
+        case TASK_MAIN:
+            return master_task_queue;
         case TASK_IMAGE_FLOW_COORD:
             return ifc_msg_queue;
         case TASK_CONTROL_FLOW_COORD:
