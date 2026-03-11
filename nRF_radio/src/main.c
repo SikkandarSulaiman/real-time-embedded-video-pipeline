@@ -26,12 +26,12 @@ LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
 #define TCP_TX_EN
 
 #define FRAME_SIZE_BYTES 3U
-#define PIPE_BUF_SIZE (24U * 1024U)
+#define CHUNK_SIZE (4U * 1024U)
 #define PIPE_BUF_COUNT 2U
-#define MAX_IMAGE_SIZE (PIPE_BUF_SIZE - FRAME_SIZE_BYTES)
+#define MAX_IMAGE_SIZE (48U * 1024U)
 
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
-#define SPI_FREQUENCY 8000000U
+#define SPI_FREQUENCY 16000000U
 #define SPI_SLAVE 0U
 #define SPI_DELAY 0U
 
@@ -58,7 +58,7 @@ static struct app_spi_master hspim = {
 	},
 };
 
-static __nocache uint8_t pipe_buf[PIPE_BUF_COUNT][PIPE_BUF_SIZE];
+static __nocache uint8_t pipe_buf[PIPE_BUF_COUNT][CHUNK_SIZE];
 
 static inline void wait_for_slave_ready(struct app_spi_master *spi)
 {
@@ -90,7 +90,7 @@ static int spi_master_init(struct app_spi_master *spi)
 
 static int spi_read_blocking(struct app_spi_master *spi, uint8_t *rx_buf, uint32_t len)
 {
-	if (!rx_buf || (len == 0U) || (len > PIPE_BUF_SIZE)) {
+	if (!rx_buf || (len == 0U) || (len > CHUNK_SIZE)) {
 		return -EINVAL;
 	}
 
@@ -120,12 +120,9 @@ static int tcp_connect_blocking(void)
 		return -errno;
 	}
 
-	// int nodelay = 1;
-	// (void)setsockopt(sock_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
-
 	if (connect(sock_fd, (struct sockaddr *)&server, sizeof(server)) < 0) {
 		int err = errno;
-		LOG_WRN("TCP connect failed (%d), retrying...", err);
+		LOG_WRN("TCP connect to %s:%d failed (%d), retrying...", CONFIG_APP_TCP_SERVER_IP, CONFIG_APP_TCP_SERVER_PORT, err);
 		close(sock_fd);
 		return -err;
 	}
@@ -149,39 +146,48 @@ static int send_all(int sock_fd, const uint8_t *buf, uint32_t len)
 	return 0;
 }
 
-static int spi_recv_full_frame(uint8_t *frame_buf, uint16_t *frame_len_out)
+static int spi_recv_header(uint32_t *image_size_out)
 {
-	if (!frame_buf || !frame_len_out) {
+	if (!image_size_out) {
 		return -EINVAL;
 	}
 
-	int ret = spi_read_blocking(&hspim, frame_buf, FRAME_SIZE_BYTES);
+	uint8_t header[FRAME_SIZE_BYTES];
+	int ret = spi_read_blocking(&hspim, header, FRAME_SIZE_BYTES);
 	if (ret < 0) {
 		LOG_ERR("SPI frame header read failed: %d", ret);
 		return ret;
 	}
 
-	uint32_t image_size = ((uint32_t)frame_buf[0] << 16) |
-			      ((uint32_t)frame_buf[1] << 8) |
-			      (uint32_t)frame_buf[2];
+	uint32_t image_size = ((uint32_t)header[0] << 16) |
+			      ((uint32_t)header[1] << 8) |
+			      (uint32_t)header[2];
 
 	if ((image_size < 4U) || (image_size > MAX_IMAGE_SIZE)) {
 		LOG_WRN("Invalid image size from SPI: %u", image_size);
 		return -EINVAL;
 	}
-	LOG_INF("Read header: %u", image_size);
 
-	ret = spi_read_blocking(&hspim, frame_buf + FRAME_SIZE_BYTES, image_size);
+	*image_size_out = image_size;
+	LOG_INF("Frame header: %u bytes", image_size);
+	return 0;
+}
+
+static int spi_recv_chunk(uint8_t *chunk_buf, uint32_t chunk_len, uint32_t *actual_len)
+{
+	if (!chunk_buf || (chunk_len == 0U)) {
+		return -EINVAL;
+	}
+
+	int ret = spi_read_blocking(&hspim, chunk_buf, chunk_len);
 	if (ret < 0) {
-		LOG_ERR("SPI frame payload read failed: %d", ret);
+		LOG_ERR("SPI chunk read failed: %d", ret);
 		return ret;
 	}
 
-	uint8_t *image_buf = frame_buf + FRAME_SIZE_BYTES;
-	LOG_HEXDUMP_INF(image_buf, 10, "");
-	LOG_HEXDUMP_INF(image_buf + image_size - 10, 10, "");
-
-	*frame_len_out = (uint16_t)(FRAME_SIZE_BYTES + image_size);
+	if (actual_len) {
+		*actual_len = chunk_len;
+	}
 	return 0;
 }
 
@@ -219,42 +225,111 @@ int main(void)
 
 	int sock_fd = -1;
 	uint32_t frame_count = 0U;
-	uint16_t frame_len[PIPE_BUF_COUNT] = {0U};
 
-	for (;;) {
 #ifdef TCP_TX_EN
+	while (sock_fd < 0) {
+		sock_fd = tcp_connect_blocking();
 		if (sock_fd < 0) {
-			sock_fd = tcp_connect_blocking();
-			if (sock_fd < 0) {
-				k_sleep(K_MSEC(300));
-				continue;
-			}
+			k_sleep(K_MSEC(300));
 		}
+	}
 #endif
 
-		uint8_t rx_id = (uint8_t)(frame_count & 0x1U);
-		uint8_t tx_id = rx_id ^ 0x1U;
+	for (;;) {
 
-		memset(pipe_buf[rx_id], 0xAA, PIPE_BUF_SIZE);
-		ret = spi_recv_full_frame(pipe_buf[rx_id], &frame_len[rx_id]);
+		/* Step 1: Receive frame header to get image size */
+		uint32_t image_size = 0U;
+		ret = spi_recv_header(&image_size);
 		if (ret < 0) {
 			k_sleep(K_MSEC(5));
 			continue;
 		}
 
 #ifdef TCP_TX_EN
-		if ((frame_count > 0U) && (frame_len[tx_id] > 0U)) {
-			ret = send_all(sock_fd, pipe_buf[tx_id], frame_len[tx_id]);
-			if (ret < 0) {
-				LOG_WRN("TCP frame send failed: %d, reconnecting", ret);
-				close(sock_fd);
-				sock_fd = -1;
-			}
+		/* Step 2: Send header (image size) to TCP server */
+		uint8_t header[FRAME_SIZE_BYTES];
+		header[0] = (uint8_t)((image_size >> 16) & 0xFFU);
+		header[1] = (uint8_t)((image_size >> 8) & 0xFFU);
+		header[2] = (uint8_t)(image_size & 0xFFU);
+		
+		ret = send_all(sock_fd, header, FRAME_SIZE_BYTES);
+		if (ret < 0) {
+			LOG_WRN("TCP header send failed: %d, reconnecting", ret);
+			close(sock_fd);
+			sock_fd = -1;
+			continue;
 		}
 #endif
 
-		LOG_INF("Frame %u captured (%u bytes incl header)", frame_count + 1U, frame_len[rx_id]);
+		/* Step 3: Calculate number of chunks */
+		uint32_t remaining = image_size;
+		uint32_t chunk_idx = 0U;
+		uint32_t chunks_received = 0U;
+		uint32_t prev_chunk_size = 0U;
+		
+		/* Step 4: Loop through chunks - receive chunk N while sending chunk N-1 */
+		while (remaining > 0U) {
+			uint8_t rx_id = (uint8_t)(chunk_idx & 0x1U);
+			uint8_t tx_id = rx_id ^ 0x1U;
+			
+			uint32_t this_chunk_size = (remaining > CHUNK_SIZE) ? CHUNK_SIZE : remaining;
+			
+			/* Receive current chunk into buffer[rx_id] */
+			memset(pipe_buf[rx_id], 0xAA, CHUNK_SIZE);
+			ret = spi_recv_chunk(pipe_buf[rx_id], this_chunk_size, NULL);
+			if (ret < 0) {
+				LOG_ERR("Chunk %u reception failed", chunk_idx);
+				break;
+			}
+			
+			chunks_received++;
+			LOG_DBG("Chunk %u received: %u bytes", chunk_idx, this_chunk_size);
+			
+#ifdef TCP_TX_EN
+			/* Send previous chunk from buffer[tx_id] (if not first chunk) */
+			if (chunk_idx > 0U && prev_chunk_size > 0U) {
+				ret = send_all(sock_fd, pipe_buf[tx_id], prev_chunk_size);
+				if (ret < 0) {
+					LOG_WRN("TCP chunk %u send failed: %d", chunk_idx - 1, ret);
+					close(sock_fd);
+					sock_fd = -1;
+					break;
+				}
+				
+				LOG_DBG("Chunk %u sent: %u bytes", chunk_idx - 1, prev_chunk_size);
+			}
+#endif
+			
+			prev_chunk_size = this_chunk_size;
+			remaining -= this_chunk_size;
+			chunk_idx++;
+		}
+		
+		if (ret < 0) {
+			LOG_WRN("Frame %u incomplete, skipping", frame_count);
+			continue;
+		}
+		
+#ifdef TCP_TX_EN
+		/* Step 5: Send the last chunk (still in buffer) */
+		if (chunks_received > 0U && prev_chunk_size > 0U) {
+			uint8_t last_id = (uint8_t)((chunk_idx - 1U) & 0x1U);
+			
+			ret = send_all(sock_fd, pipe_buf[last_id], prev_chunk_size);
+			if (ret < 0) {
+				LOG_WRN("TCP last chunk send failed: %d", ret);
+				close(sock_fd);
+				sock_fd = -1;
+				continue;
+			}
+			
+			LOG_DBG("Last chunk %u sent: %u bytes", chunk_idx - 1, prev_chunk_size);
+		}
+#endif
+
 		frame_count++;
-		k_sleep(K_MSEC(50));
+		LOG_INF("Frame %u complete: %u bytes in %u chunks", 
+			frame_count, image_size, chunks_received);
+		k_sleep(K_MSEC(1));
 	}
 }
