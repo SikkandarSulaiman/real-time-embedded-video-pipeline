@@ -6,7 +6,7 @@
 #include "utils.h"
 #include <string.h>
 
-#define STATIC_IMAGE
+// #define STATIC_IMAGE
 
 #ifdef STATIC_IMAGE
 #include "DARELAB_YUV422.h"
@@ -19,8 +19,8 @@ osEventFlagsId_t master_event_flags = NULL;
 __attribute__((section(".raw_buffers"))) uint8_t framebuffer[FRAME_BUFFER_COUNT][FRAME_BUFFER_SIZE];
 
 /* 2 JPEG buffers in different memory domains */
-__attribute__((section(".jpeg_buffer_0"))) uint8_t jpeg_buffer_mem0[JPEG_BUFFER_SIZE];  /* RAM_D2 - SRAM1/2/3 */
-__attribute__((section(".jpeg_buffer_1"))) uint8_t jpeg_buffer_mem1[JPEG_BUFFER_SIZE];  /* RAM_D3 - SRAM4 */
+__attribute__((section(".jpeg_buffer_0"))) uint8_t jpeg_buffer_mem0[JPEG_TX_BUFFER_SIZE];  /* RAM_D2 - SRAM1/2/3 */
+__attribute__((section(".jpeg_buffer_2"))) uint8_t jpeg_buffer_mem1[JPEG_TX_BUFFER_SIZE];  /* RAM_D3 - SRAM4 */
 
 uint32_t jpeg_sizes[JPEG_BUFFER_COUNT] = {0};
 uint8_t *jpeg_buffer[JPEG_BUFFER_COUNT] = {jpeg_buffer_mem0, jpeg_buffer_mem1};
@@ -82,10 +82,10 @@ void MasterThread(void *argument)
 #else
     osDelay(8000);  /* Simulate additional delay before first capture */
     /* For static image testing, copy a test image into the capture buffer */
-    memcpy((void*)jpeg_buffer[0], g_Img1, IMG1_SIZE);
-    memcpy((void*)jpeg_buffer[1], g_Img2, IMG2_SIZE);
     jpeg_sizes[0] = IMG1_SIZE;
     jpeg_sizes[1] = IMG2_SIZE;
+    memcpy((void*)(jpeg_buffer[0] + FRAME_HEADER_SIZE), g_Img1, jpeg_sizes[0]);
+    memcpy((void*)(jpeg_buffer[1] + FRAME_HEADER_SIZE), g_Img2, jpeg_sizes[1]);
     uprintf("%s:%d, Static images loaded into jpeg buffers\r\n", __FILE__, __LINE__);
 #endif
     uprintf("%s:%d, Pipeline started: 3 buffers, %dms timeout\r\n", __FILE__, __LINE__, PIPELINE_CYCLE_MS);
@@ -118,7 +118,7 @@ void MasterThread(void *argument)
             expected_flags |= EVT_JPEG_DONE;
 #endif
             current_jpeg_src_buf = framebuffer[jpeg_in];
-            current_jpeg_dst_buf = jpeg_buffer[jpeg_out];
+            current_jpeg_dst_buf = jpeg_buffer[jpeg_out] + FRAME_HEADER_SIZE;
         }
         
         /* TX compressed JPEG data - start from cycle 2 with 1-cycle lag */

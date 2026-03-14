@@ -9,5 +9,15 @@
     },
     "nrf-connect.applications": [
         "${workspaceFolder}\\nRF_radio"
-    ]
+    ],
+    // nRF Connect SDK build settings - Use 16 parallel jobs for faster builds
+    "nrf-connect.buildParallelJobs": 16,
+    
+    // CMake parallel build level (used by Ninja)
+    "cmake.parallelJobs": 16,
+    
+    // Environment variable for all terminals (alternative method)
+    "terminal.integrated.env.windows": {
+        "CMAKE_BUILD_PARALLEL_LEVEL": "16"
+    }
 }

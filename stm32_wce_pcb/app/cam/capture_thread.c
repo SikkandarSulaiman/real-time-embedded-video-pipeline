@@ -8,6 +8,7 @@ static uint8_t init_done = 0;
 void CaptureThread(void *argument)
 {
     uint32_t start_time = 0;
+    HAL_StatusTypeDef status = HAL_ERROR;
     uprintf("%s:%d, Capture Thread Started\r\n", __FILE__, __LINE__);
     
     while (1) {
@@ -26,12 +27,13 @@ void CaptureThread(void *argument)
         }
 
         /* Perform capture into current_capture_buf */
-        if (cam_capture_yuv422_blocking(current_capture_buf) == HAL_OK) {
+        status = cam_capture_yuv422_blocking(current_capture_buf);
+        if (HAL_OK == status) {
             /* Invalidate D-Cache so CPU/JPEG MDMA see fresh data from DCMI DMA */
             SCB_InvalidateDCache_by_Addr((uint32_t*)current_capture_buf, FRAME_BUFFER_SIZE);
             // uprintf("%s:%d, Capture: Success\r\n", __FILE__, __LINE__);
         } else {
-            uprintf("%s:%d, Capture: Failed\r\n", __FILE__, __LINE__);
+            uprintf("%s:%d, Capture: Failed, %d\r\n", __FILE__, __LINE__, status);
         }
 
         uprintf("   [CAPTURE] %lums\r\n", HAL_GetTick() - start_time);

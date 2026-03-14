@@ -19,7 +19,7 @@
 #define JPEG_MCU_TOTAL          (JPEG_MCU_PER_ROW * JPEG_MCU_ROWS)
 #define JPEG_MCU_CHUNK_COUNT    (JPEG_MCU_PER_ROW)
 #define JPEG_MCU_CHUNK_SIZE     (JPEG_MCU_CHUNK_COUNT * JPEG_MCU_BYTES)
-#define JPEG_QUALITY            90U
+#define JPEG_QUALITY            95U
 #define JPEG_ENCODE_TIMEOUT_MS  5000U
 
 /* Private variables */

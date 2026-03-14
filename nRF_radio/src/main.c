@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(app_main, LOG_LEVEL_INF);
 #define FRAME_SIZE_BYTES 3U
 #define CHUNK_SIZE (4U * 1024U)
 #define PIPE_BUF_COUNT 2U
-#define MAX_IMAGE_SIZE (48U * 1024U)
+#define MAX_IMAGE_SIZE (128U * 1024U)
 
 #define SPI_OPERATION (SPI_WORD_SET(8) | SPI_TRANSFER_MSB)
 #define SPI_FREQUENCY 16000000U
@@ -63,7 +63,7 @@ static __nocache uint8_t pipe_buf[PIPE_BUF_COUNT][CHUNK_SIZE];
 static inline void wait_for_slave_ready(struct app_spi_master *spi)
 {
 	while (gpio_pin_get_dt(&spi->slave_ready) > 0) {
-		k_sleep(K_USEC(10));
+		k_sleep(K_USEC(1));
 	}
 }
 
@@ -88,7 +88,7 @@ static int spi_master_init(struct app_spi_master *spi)
 	return 0;
 }
 
-static int spi_read_blocking(struct app_spi_master *spi, uint8_t *rx_buf, uint32_t len)
+static int spi_read_blocking(struct app_spi_master *spi, uint8_t *rx_buf, uint32_t len, bool wait_for_ready)
 {
 	if (!rx_buf || (len == 0U) || (len > CHUNK_SIZE)) {
 		return -EINVAL;
@@ -97,8 +97,13 @@ static int spi_read_blocking(struct app_spi_master *spi, uint8_t *rx_buf, uint32
 	struct spi_buf rx_spi_buf = {.buf = rx_buf, .len = len};
 	struct spi_buf_set rx_spi_buf_set = {.buffers = &rx_spi_buf, .count = 1U};
 
-	wait_for_slave_ready(spi);
+	if (wait_for_ready) {
+		wait_for_slave_ready(spi);
+	}
 	int ret = spi_read(spi->spi_dev, &spi->spi_cfg, &rx_spi_buf_set);
+	if (ret != 0) {
+		LOG_ERR("SPI read failed %d", ret);
+	}
 	return ret;
 }
 
@@ -153,7 +158,7 @@ static int spi_recv_header(uint32_t *image_size_out)
 	}
 
 	uint8_t header[FRAME_SIZE_BYTES];
-	int ret = spi_read_blocking(&hspim, header, FRAME_SIZE_BYTES);
+	int ret = spi_read_blocking(&hspim, header, FRAME_SIZE_BYTES, true);
 	if (ret < 0) {
 		LOG_ERR("SPI frame header read failed: %d", ret);
 		return ret;
@@ -179,7 +184,7 @@ static int spi_recv_chunk(uint8_t *chunk_buf, uint32_t chunk_len, uint32_t *actu
 		return -EINVAL;
 	}
 
-	int ret = spi_read_blocking(&hspim, chunk_buf, chunk_len);
+	int ret = spi_read_blocking(&hspim, chunk_buf, chunk_len, false);
 	if (ret < 0) {
 		LOG_ERR("SPI chunk read failed: %d", ret);
 		return ret;
@@ -328,8 +333,7 @@ int main(void)
 #endif
 
 		frame_count++;
-		LOG_INF("Frame %u complete: %u bytes in %u chunks", 
-			frame_count, image_size, chunks_received);
-		k_sleep(K_MSEC(1));
+		LOG_INF("Frame %u complete: %u bytes in %u chunks", frame_count, image_size, chunks_received);
+		// k_sleep(K_MSEC(10));
 	}
 }

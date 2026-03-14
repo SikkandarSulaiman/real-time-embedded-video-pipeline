@@ -2,6 +2,71 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "nRF: Build",
+            "type": "shell",
+            "command": "west",
+            "args": [
+                "build",
+                "--build-dir",
+                "build",
+                "--",
+                "-j16"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/nRF_radio"
+            },
+            "group": "build",
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": false
+            }
+        },
+        {
+            "label": "nRF: Pristine Build",
+            "type": "shell",
+            "command": "west",
+            "args": [
+                "build",
+                "--build-dir",
+                "build",
+                "--pristine",
+                "--",
+                "-j16"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/nRF_radio"
+            },
+            "group": "build",
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            }
+        },
+        {
+            "label": "nRF: Flash",
+            "type": "shell",
+            "command": "west",
+            "args": [
+                "flash",
+                "--build-dir",
+                "build"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/nRF_radio"
+            },
+            "group": "build",
+            "problemMatcher": [],
+            "dependsOn": "nRF: Build"
+        },
+        {
             "label": "STM32: Build",
             "type": "shell",
             "command": "make",

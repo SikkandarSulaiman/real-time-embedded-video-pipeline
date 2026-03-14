@@ -127,25 +127,36 @@ HAL_StatusTypeDef cam_capture_init(uint8_t *buf, uint32_t size)
 HAL_StatusTypeDef cam_capture_yuv422_blocking(uint8_t *buf)
 {
     HAL_StatusTypeDef status = HAL_OK;
-
+    const int MAX_RETRIES = 5;
+    const int RETRY_TIMEOUT_MS = 1000;
 
     if (buf != last_captured_buffer) {
         *((uint32_t *)0x40020034) = (uint32_t)buf;  /* Update DCMI DMA address register directly */
         last_captured_buffer = buf;
     }
     
-    /* Clear flag */
-    osEventFlagsClear(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG);
-    
-    /* Start capture */
-    dcmi_start();
-    
-    /* Wait for frame complete */
-    uint32_t flags = osEventFlagsWait(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG, osFlagsWaitAny, 5000);
-    if (!(flags & DCMI_FRAME_COMPLETE_FLAG)) {
-        status = HAL_TIMEOUT;
+    for (int i = 0; i < MAX_RETRIES; i++) {
+        /* Clear flag */
+        osEventFlagsClear(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG);
+        
+        /* Start capture */
+        dcmi_start();
+        
+        /* Wait for frame complete */
+        uint32_t flags = osEventFlagsWait(dcmi_event_flags, DCMI_FRAME_COMPLETE_FLAG, osFlagsWaitAny, RETRY_TIMEOUT_MS);
+        
+        if (flags & DCMI_FRAME_COMPLETE_FLAG) {
+            /* Success */
+            status = HAL_OK;
+            dcmi_stop();
+            return status;
+        }
+        
+        /* Timeout occurred, disarm and re-arm for next retry */
+        dcmi_stop();
     }
     
-    dcmi_stop();
+    /* All retries failed */
+    status = HAL_TIMEOUT;
     return status;
 }

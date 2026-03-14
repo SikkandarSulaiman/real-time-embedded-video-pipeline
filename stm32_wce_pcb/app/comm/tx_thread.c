@@ -67,22 +67,24 @@ static HAL_StatusTypeDef HAL_SPI_Transmit_Wrapper(SPI_HandleTypeDef *hspi, const
 static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData, uint32_t Size)
 {
     HAL_StatusTypeDef ret = HAL_OK;
-    uint8_t frame_size[3] = {0};
-    uint32_t offset = 0U, chunk_size = (4*1024U);
+    uint32_t total_size = Size + FRAME_HEADER_SIZE;
     
-    frame_size[0] = (Size >> 16) & 0xFF;
-    frame_size[1] = (Size >> 8) & 0xFF;
-    frame_size[2] = Size & 0xFF;
-    
-    delay_us(10);
-    SPI_SIGNAL_PIN_LOW();
-    ret = HAL_SPI_Transmit(hspi, frame_size, 3, HAL_MAX_DELAY);
-    SPI_SIGNAL_PIN_HIGH();
+    pData[0] = (Size >> 16) & 0xFF;
+    pData[1] = (Size >> 8) & 0xFF;
+    pData[2] = Size & 0xFF;
+
+    spi_tx_dma_cache_sync(pData, total_size);
+    __DSB();
+    __DMB();
     
     delay_us(10);
     SPI_SIGNAL_PIN_LOW();
-    ret = HAL_SPI_Transmit_Wrapper(hspi, pData, Size, HAL_MAX_DELAY);
-    SPI_SIGNAL_PIN_HIGH();
+    ret = HAL_SPI_Transmit_Wrapper(hspi, pData, total_size, HAL_MAX_DELAY);
+
+    /* READY is released (set HIGH) from the SPI DMA TX complete callback to
+     * avoid being delayed by thread scheduling. One DMA transfer covers both
+     * the 3-byte frame header and the JPEG payload.
+     */
     
     return ret;
 }
@@ -91,7 +93,20 @@ static HAL_StatusTypeDef tx_spi_wrapper(SPI_HandleTypeDef *hspi, uint8_t *pData,
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 {
     if (hspi->Instance == SPI2 && g_spi_tx_event_flags != NULL) {
+        /* Deassert READY immediately on payload completion (ISR context). */
+        SPI_SIGNAL_PIN_HIGH();
         osEventFlagsSet(g_spi_tx_event_flags, SPI_TX_COMPLETE_FLAG);
+    }
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
+{
+    if (hspi->Instance == SPI2) {
+        /* Avoid leaving READY stuck LOW on errors/aborts. */
+        SPI_SIGNAL_PIN_HIGH();
+        if (g_spi_tx_event_flags != NULL) {
+            osEventFlagsSet(g_spi_tx_event_flags, SPI_TX_COMPLETE_FLAG);
+        }
     }
 }
 
@@ -111,10 +126,6 @@ void TxThread(void *argument)
         uint32_t tx_size_local = current_tx_size;
 
         if (tx_buf_local != NULL && tx_size_local > 0) {
-            spi_tx_dma_cache_sync(tx_buf_local, tx_size_local);
-            __DSB();
-            __DMB();
-            
 #if 1
             if (tx_spi_wrapper(&hspi2, tx_buf_local, tx_size_local) == HAL_OK) {
                 // uprintf("%s:%d, TX: Success, size: %lu\r\n", __FILE__, __LINE__, tx_size_local);

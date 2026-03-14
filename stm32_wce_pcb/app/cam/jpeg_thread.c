@@ -36,7 +36,7 @@ void JpegThread(void *argument)
             }
         }
 
-        uprintf("   [JPEG] %lums\r\n", HAL_GetTick() - start_time);
+        uprintf("   [JPEG] %lums, %d\r\n", HAL_GetTick() - start_time, current_jpeg_size);
         /* Signal completion to master */
         osEventFlagsSet(master_event_flags, EVT_JPEG_DONE);
     }
