@@ -44,7 +44,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
             if start_time == 0:
                 start_time = time.perf_counter()
             bytes_in_period += len(data)
-            print(data[:10] + b'...' + data[-10:])
+            # print(data[:10] + b'...' + data[-10:])
             image_data = numpy.frombuffer(data, dtype=numpy.uint8)
             image = cv2.imdecode(image_data, cv2.IMREAD_COLOR)
             frames_in_fps += 1
