@@ -289,7 +289,6 @@ int main(void)
 			LOG_DBG("Received chunk: %u bytes, remaining: %u bytes", chunk_size, rx_remaining);
 			if (rx_remaining == 0U) {
 				frame_count++;
-				// LOG_INF("Frame %d complete: %u bytes in %u chunks", frame_count, image_size, (image_size + CHUNK_SIZE - 1U) / CHUNK_SIZE);
 				/* Receive next frame's header if this is the last chunk */
 				k_sleep(K_USEC(10));  /* Small delay to allow slave to release the READY pin */
 				ret = spi_recv_chunk(rx_buf + chunk_size, FRAME_SIZE_BYTES, NULL, true);
@@ -316,15 +315,12 @@ int main(void)
 				LOG_ERR("TCP send failed: %d", ret);
 				close(sock_fd);
 				sock_fd = -1;
-			} else {
-				// LOG_INF("Sent data: %u bytes", prev_rx_size);
 			}
 		}
 		tx_time_ms = k_uptime_get_32() - tx_time_ms;
 #endif
 
 		LOG_INF("Frame %u: RX %u bytes in %d ms, TX %u bytes in %d ms", frame_count, rx_size, rx_time_ms, prev_rx_size, tx_time_ms);
-
 		prev_rx_size = rx_size;
 		loop_counter++;
 	}
