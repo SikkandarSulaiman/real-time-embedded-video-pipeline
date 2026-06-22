@@ -42,3 +42,5 @@ debug_frame_rgb565.bin
 .DS_Store
 Thumbs.db
 
+# Hybrid BLE/Wi-Fi receiver runtime output
+receiver/img.jpg
